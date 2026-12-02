@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file. Release notes for each version live in `docs/releases/`.
 
+## [1.0.1] - 2026-12-02
+
+A fix release for 1.0.0, for WCPOS 2.0.
+
+### Fixed
+
+- When Square refused a new Terminal checkout outright, the POS took the refusal for a lost connection: it sent the payment again for five minutes, showed "Connection unstable", and never showed Square's reason. The payment now stops at once and shows why. When Square no longer authorizes the terminal for the connected Square account, the message says to sign out on the terminal and pair it again with a new device code from the plugin settings.
+- A payment returned from the Square Point of Sale app now completes an order only when the returned transaction names that order. A transaction that names a different order is refused and nothing is recorded on the order. A transaction that names no order is recorded, and the order is put on hold for a check in the Square Dashboard. The payment note is matched the way the hand-off writes it.
+- An order reloaded while on hold for a Square Dashboard check now says so.
+
+### Changed
+
+- Moving an order back to Pending payment by hand now clears a Square Point of Sale app hold on it, so the app button works again. The order note records who cleared the hold and names the Square transaction. It asks staff to check that transaction, and to refund it in Square if it took money, before taking payment again. Moving the order to any other status, cancelled included, keeps the hold. Only a user who can edit shop orders clears it.
+
 ## [1.0.0]
 
 The stable release of 1.0.0-beta1, for WCPOS 2.0, with the fixes below. The rest of the changes are listed under 1.0.0-beta1.
