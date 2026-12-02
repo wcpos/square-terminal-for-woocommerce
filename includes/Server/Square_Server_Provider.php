@@ -107,13 +107,36 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 			);
 		}
 		try {
-			$devices = new SquareDeviceAdapter( $this->factory->create( null, Settings::get_environment(), array( 'maxRetries' => 0 ) ) );
+			$devices     = new SquareDeviceAdapter( $this->factory->create( null, Settings::get_environment(), array( 'maxRetries' => 0 ) ) );
+			$location_id = Settings::get_location_id();
+			$paired      = $devices->list_paired_devices( $location_id );
+			$account     = null;
+			if ( $paired ) {
+				try {
+					$account = $devices->list_account_devices( $location_id );
+				} catch ( Throwable $e ) {
+					Logger::warning( 'Square device health lookup failed', ( new SquareErrorMapper() )->map( $e )['log_context'] );
+				}
+			}
+
 			$readers = array();
-			foreach ( $devices->list_paired_devices( Settings::get_location_id() ) as $device ) {
-				// A device code reports pairing, not connectivity.
+			foreach ( SquareDeviceAdapter::mark_connected( $paired, $account ) as $device ) {
+				// The ListDevices flag never changes status because Pro refuses readers that are not online.
+				$label = $device['label'];
+				if ( false === $device['connected'] ) {
+					/* translators: %s: Terminal name. */
+					$label = sprintf( __( '%s — Not connected to Square', 'square-terminal-for-woocommerce' ), $label );
+					Logger::warning(
+						'Square paired Terminal has no Terminal API device',
+						array(
+							'device_id'   => $device['id'],
+							'location_id' => $location_id,
+						)
+					);
+				}
 				$readers[] = array(
 					'id'     => $device['id'],
-					'label'  => $device['label'],
+					'label'  => $label,
 					'status' => 'online',
 				);
 			}

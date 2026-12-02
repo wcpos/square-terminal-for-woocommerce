@@ -128,6 +128,20 @@ final class Fake_Square_Transport implements ClientInterface {
 			} );
 			return self::ok( array( 'device_codes' => array_values( $codes ) ) );
 		}
+		if ( '/v2/devices' === $path && 'GET' === $method ) {
+			$devices = array();
+			foreach ( $this->devices as $code ) {
+				if ( 'PAIRED' === $code['status'] ) {
+					$devices[] = array(
+						'id'         => 'device:' . $code['device_id'],
+						'attributes' => array( 'type' => 'TERMINAL', 'manufacturer' => 'Square', 'model' => 'T2', 'name' => $code['name'] ),
+						'components' => array( array( 'type' => 'APPLICATION', 'application_details' => array( 'application_type' => 'TERMINAL_API', 'device_code_id' => $code['id'] ) ) ),
+						'status'     => array( 'category' => 'AVAILABLE' ),
+					);
+				}
+			}
+			return self::ok( array( 'devices' => $devices ) );
+		}
 		if ( '/v2/terminals/checkouts' === $path && 'POST' === $method ) {
 			return $this->create( $body, $request );
 		}

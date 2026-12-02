@@ -7,8 +7,10 @@ use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareDeviceAdapter;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Devices\Codes\Requests\CreateDeviceCodeRequest;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Devices\Codes\Requests\ListCodesRequest;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Devices\Requests\ListDevicesRequest;
+use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Types\Component;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Types\Device;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Types\DeviceAttributes;
+use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Types\DeviceComponentDetailsApplicationDetails;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Types\DeviceStatus;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Locations\Requests\GetLocationsRequest;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Types\CreateDeviceCodeResponse;
@@ -117,6 +119,42 @@ final class SquareDeviceAdapterTest extends TestCase {
 		self::assertSame( 'device:monitoring-1', $result[0]['monitoring_id'] );
 	}
 
+	/** Only an application component can report the code used to sign in. */
+	public function test_list_account_devices_reports_the_device_code_it_signed_in_with(): void {
+		$spy                 = new SpyDevicesClient( new SpyCodesClient() );
+		$attributes          = new DeviceAttributes( array( 'type' => 'TERMINAL', 'manufacturer' => 'Square' ) );
+		$details             = new DeviceComponentDetailsApplicationDetails( array( 'deviceCodeId' => 'DC1' ) );
+		$spy->listed_devices = array(
+			new Device( array(
+				'attributes' => $attributes,
+				'components' => array(
+					new Component( array( 'type' => 'APPLICATION' ) ),
+					new Component( array( 'type' => 'APPLICATION', 'applicationDetails' => $details ) ),
+				),
+			) ),
+			new Device( array( 'attributes' => $attributes ) ),
+		);
+		$client = (object) array( 'devices' => $spy );
+
+		$result = ( new SquareDeviceAdapter( $client ) )->list_account_devices( 'LOC' );
+		self::assertSame( array( 'DC1', '' ), array_column( $result, 'device_code_id' ) );
+	}
+
+	/** A missing code or an unavailable listing gives an unknown connection. */
+	public function test_mark_connected_joins_on_device_code_id(): void {
+		$paired = array(
+			array( 'code_id' => 'DC1', 'label' => 'Front' ),
+			array( 'code_id' => 'DC2', 'label' => 'Back' ),
+			array( 'code_id' => '', 'label' => 'Other' ),
+		);
+		$account = array( array( 'device_code_id' => 'DC1' ), array( 'device_code_id' => '' ) );
+		self::assertSame(
+			array( $paired[0] + array( 'connected' => true ), $paired[1] + array( 'connected' => false ), $paired[2] + array( 'connected' => null ) ),
+			SquareDeviceAdapter::mark_connected( $paired, $account )
+		);
+		self::assertSame( array( null, null, null ), array_column( SquareDeviceAdapter::mark_connected( $paired, null ), 'connected' ) );
+	}
+
 	public function test_create_device_code_uses_typed_request(): void {
 		$spy     = new SpyCodesClient();
 		$client  = (object) array( 'devices' => (object) array( 'codes' => $spy ) );
@@ -138,7 +176,7 @@ final class SquareDeviceAdapterTest extends TestCase {
 	public function test_list_paired_devices_uses_device_codes_pager_and_returns_checkout_ids(): void {
 		$spy               = new SpyCodesClient();
 		$spy->listed_codes = array(
-			new DeviceCode( array( 'name' => 'Front', 'deviceId' => 'device_front', 'productType' => 'TERMINAL_API', 'locationId' => 'LOC', 'status' => 'PAIRED' ) ),
+			new DeviceCode( array( 'id' => 'DC1', 'name' => 'Front', 'deviceId' => 'device_front', 'productType' => 'TERMINAL_API', 'locationId' => 'LOC', 'status' => 'PAIRED' ) ),
 			new DeviceCode( array( 'deviceId' => 'device_fallback', 'productType' => 'TERMINAL_API', 'locationId' => 'LOC', 'status' => 'PAIRED' ) ),
 			new DeviceCode( array( 'name' => 'Unpaired', 'deviceId' => 'device_unpaired', 'productType' => 'TERMINAL_API', 'locationId' => 'LOC', 'status' => 'UNPAIRED' ) ),
 			new DeviceCode( array( 'name' => 'Wrong product', 'deviceId' => 'device_other', 'productType' => 'SQUARE', 'locationId' => 'LOC', 'status' => 'PAIRED' ) ),
@@ -154,8 +192,8 @@ final class SquareDeviceAdapterTest extends TestCase {
 		self::assertSame( 'PAIRED', $spy->list_request->getStatus() );
 		self::assertSame(
 			array(
-				array( 'id' => 'device_front', 'label' => 'Front' ),
-				array( 'id' => 'device_fallback', 'label' => 'device_fallback' ),
+				array( 'id' => 'device_front', 'label' => 'Front', 'code_id' => 'DC1' ),
+				array( 'id' => 'device_fallback', 'label' => 'device_fallback', 'code_id' => '' ),
 			),
 			$result
 		);

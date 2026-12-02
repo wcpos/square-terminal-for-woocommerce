@@ -672,17 +672,27 @@ final class SquareServerProviderTest extends TestCase {
 		Gateway::reset_device_memo();
 	}
 
+	private const PAIRED_CODES = array(
+		array( 'id' => 'DC1', 'name' => 'Front counter', 'device_id' => 'DEV_FRONT', 'product_type' => 'TERMINAL_API', 'location_id' => 'LOC1', 'status' => 'PAIRED' ),
+		array( 'id' => 'DC2', 'name' => 'Back counter', 'device_id' => 'DEV_BACK', 'product_type' => 'TERMINAL_API', 'location_id' => 'LOC1', 'status' => 'PAIRED' ),
+	);
+	private const ACCOUNT_DEVICES = array(
+		array(
+			'id'         => 'device:DEV_FRONT',
+			'attributes' => array( 'type' => 'TERMINAL', 'manufacturer' => 'Square' ),
+			'components' => array( array( 'type' => 'APPLICATION', 'application_details' => array( 'device_code_id' => 'DC1' ) ) ),
+		),
+		array(
+			'id'         => 'device:DEV_BACK',
+			'attributes' => array( 'type' => 'TERMINAL', 'manufacturer' => 'Square' ),
+			'components' => array( array( 'type' => 'APPLICATION', 'application_details' => array( 'device_code_id' => 'DC2' ) ) ),
+		),
+	);
+
 	public function test_production_lists_the_paired_devices_square_returns(): void {
 		$this->set( array( 'environment' => 'production' ) );
-		$this->square->queue[] = self::json(
-			200,
-			array(
-				'device_codes' => array(
-					array( 'id' => 'DC1', 'name' => 'Front counter', 'device_id' => 'DEV_FRONT', 'product_type' => 'TERMINAL_API', 'location_id' => 'LOC1', 'status' => 'PAIRED' ),
-					array( 'id' => 'DC2', 'name' => 'Back counter', 'device_id' => 'DEV_BACK', 'product_type' => 'TERMINAL_API', 'location_id' => 'LOC1', 'status' => 'PAIRED' ),
-				),
-			)
-		);
+		$this->square->queue[] = self::json( 200, array( 'device_codes' => self::PAIRED_CODES ) );
+		$this->square->queue[] = self::json( 200, array( 'devices' => self::ACCOUNT_DEVICES ) );
 		$readers = $this->adapter()->list_readers();
 		$this->assertSame(
 			array(
@@ -691,9 +701,48 @@ final class SquareServerProviderTest extends TestCase {
 			),
 			$readers
 		);
-		$this->assertCount( 1, $this->square->requests );
+		$this->assertCount( 2, $this->square->requests );
 		$this->assertSame( 'connect.squareup.com', $this->square->requests[0]->getUri()->getHost() );
 		$this->assertSame( '/v2/devices/codes', $this->square->requests[0]->getUri()->getPath() );
+	}
+
+	/** An unmatched reader gets a warning but remains selectable. */
+	public function test_production_flags_a_paired_reader_square_does_not_see(): void {
+		$this->set( array( 'environment' => 'production' ) );
+		$this->square->queue[] = self::json( 200, array( 'device_codes' => self::PAIRED_CODES ) );
+		$this->square->queue[] = self::json( 200, array( 'devices' => array( self::ACCOUNT_DEVICES[0] ) ) );
+		$this->assertSame(
+			array(
+				array( 'id' => 'DEV_FRONT', 'label' => 'Front counter', 'status' => 'online' ),
+				array( 'id' => 'DEV_BACK', 'label' => 'Back counter — Not connected to Square', 'status' => 'online' ),
+			),
+			$this->adapter()->list_readers()
+		);
+		$this->assertCount( 2, $this->square->requests );
+		$this->assertSame( '/v2/devices', $this->square->requests[1]->getUri()->getPath() );
+	}
+
+	/** An unavailable health lookup leaves both readers unchanged. */
+	public function test_production_flags_nothing_when_the_device_lookup_fails(): void {
+		$this->set( array( 'environment' => 'production' ) );
+		$this->square->queue[] = self::json( 200, array( 'device_codes' => self::PAIRED_CODES ) );
+		$this->square->queue[] = self::error( 500, 'INTERNAL_SERVER_ERROR' );
+		$this->assertSame(
+			array(
+				array( 'id' => 'DEV_FRONT', 'label' => 'Front counter', 'status' => 'online' ),
+				array( 'id' => 'DEV_BACK', 'label' => 'Back counter', 'status' => 'online' ),
+			),
+			$this->adapter()->list_readers()
+		);
+		$this->assertCount( 2, $this->square->requests );
+	}
+
+	/** An empty pairing list needs no second request. */
+	public function test_production_skips_the_device_lookup_without_paired_codes(): void {
+		$this->set( array( 'environment' => 'production' ) );
+		$this->square->queue[] = self::json( 200, array( 'device_codes' => array() ) );
+		$this->assertSame( array(), $this->adapter()->list_readers() );
+		$this->assertCount( 1, $this->square->requests );
 	}
 
 	private const UNCONFIRMED = 'Square never confirmed an earlier Terminal payment for this sale, and it may still be open. Check the Terminal and the Square dashboard. A new payment can start one hour after that attempt began.';

@@ -416,6 +416,7 @@ final class Plugin {
 
 		Gateway::delete_device_cache( $credentials['environment'], $credentials['location_id'] );
 
+		$paired = SquareDeviceAdapter::mark_connected( $paired, '' === $account_error ? $account : null );
 		$this->send_ajax_response(
 			array(
 				'status'        => 200,

@@ -66,7 +66,7 @@ final class SquareDeviceAdapter {
 	 * Devices monitoring API.
 	 *
 	 * @param string $location_id Square location ID.
-	 * @return array<int,array{id:string,label:string}>
+	 * @return array<int,array{id:string,label:string,code_id:string}>
 	 */
 	public function list_paired_devices( string $location_id ): array {
 		$request = new ListCodesRequest(
@@ -91,8 +91,9 @@ final class SquareDeviceAdapter {
 
 			$name      = $code->getName();
 			$devices[] = array(
-				'id'    => $device_id,
-				'label' => null !== $name && '' !== $name ? $name : $device_id,
+				'id'      => $device_id,
+				'label'   => null !== $name && '' !== $name ? $name : $device_id,
+				'code_id' => (string) $code->getId(),
 			);
 		}
 
@@ -117,26 +118,52 @@ final class SquareDeviceAdapter {
 	 * see, and hiding hardware is the failure mode it exists to prevent.
 	 *
 	 * @param string $location_id Square location ID.
-	 * @return array<int,array{monitoring_id:string,name:string,model:string,status:string,type:string}>
+	 * @return array<int,array{monitoring_id:string,name:string,model:string,status:string,type:string,device_code_id:string}>
 	 */
 	public function list_account_devices( string $location_id ): array {
 		$request = new ListDevicesRequest( array( 'locationId' => $location_id ) );
 		$devices = array();
 
 		foreach ( $this->client->devices->list( $request ) as $device ) {
-			$attributes = $device->getAttributes();
-			$status     = $device->getStatus();
+			$attributes     = $device->getAttributes();
+			$status         = $device->getStatus();
+			$device_code_id = '';
+			foreach ( $device->getComponents() ?? array() as $component ) {
+				if ( 'APPLICATION' === $component->getType() ) {
+					$device_code_id = (string) $component->getApplicationDetails()?->getDeviceCodeId();
+					if ( '' !== $device_code_id ) {
+						break;
+					}
+				}
+			}
 
 			$devices[] = array(
-				'monitoring_id' => (string) $device->getId(),
-				'name'          => (string) ( $attributes->getName() ?? '' ),
-				'model'         => (string) ( $attributes->getModel() ?? '' ),
-				'status'        => (string) ( $status && $status->getCategory() ? $status->getCategory() : '' ),
-				'type'          => (string) $attributes->getType(),
+				'monitoring_id'  => (string) $device->getId(),
+				'name'           => (string) ( $attributes->getName() ?? '' ),
+				'model'          => (string) ( $attributes->getModel() ?? '' ),
+				'status'         => (string) ( $status && $status->getCategory() ? $status->getCategory() : '' ),
+				'type'           => (string) $attributes->getType(),
+				'device_code_id' => $device_code_id,
 			);
 		}
 
 		return $devices;
+	}
+
+	/**
+	 * Mark paired readers whose device code appears in Square's account listing.
+	 *
+	 * @param array      $paired  Paired device codes.
+	 * @param array|null $account Account devices, or null when the lookup was unavailable.
+	 * @return array Paired readers with their connection flags.
+	 */
+	public static function mark_connected( array $paired, ?array $account ): array {
+		$code_ids = array_column( $account ?? array(), 'device_code_id' );
+		foreach ( $paired as $index => $device ) {
+			$paired[ $index ]['connected'] = null === $account || '' === $device['code_id'] ? null : in_array( $device['code_id'], $code_ids, true );
+		}
+
+		return $paired;
 	}
 
 	/**

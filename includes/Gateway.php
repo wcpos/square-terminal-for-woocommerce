@@ -116,6 +116,9 @@ class Gateway extends \WC_Payment_Gateway {
 					'accountNote'  => __( 'Square only reports Terminals that have been set up for Terminal API use. These were set up by another application, so they cannot be selected at checkout until paired with this plugin.', 'square-terminal-for-woocommerce' ),
 					/* translators: 1: number of Terminals paired with this plugin, 2: number of other Terminals on the account. */
 					'readersFound' => __( 'Found %1$d paired and %2$d other Terminal(s).', 'square-terminal-for-woocommerce' ),
+					'notConnected' => __( 'Not connected to Square', 'square-terminal-for-woocommerce' ),
+					/* translators: %d: number of paired Terminals not connected to Square. */
+					'readersNotConnected' => __( '%d paired Terminal(s) not connected to Square. Sign out on the Terminal, then pair it again with Create Device Code.', 'square-terminal-for-woocommerce' ),
 					'applicationIdValid'   => __( '✓ That looks right', 'square-terminal-for-woocommerce' ),
 					'applicationIdSandbox' => __( 'That\'s the test ID — you need the one starting with sq0idp-', 'square-terminal-for-woocommerce' ),
 					'applicationIdInvalid' => __( 'Application IDs start with sq0idp-', 'square-terminal-for-woocommerce' ),
