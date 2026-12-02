@@ -32,6 +32,19 @@ final class AdminDeviceAdapter {
 	public int $validations = 0;
 	public array $create_data = array();
 	public ?\Throwable $exception = null;
+	public array $code_names = array();
+	public int $name_lists = 0;
+	public ?\Throwable $names_exception = null;
+
+	/** Record the lookup and return the configured names or error. */
+	public function list_device_code_names( string $location_id ): array {
+		++$this->name_lists;
+		if ( null !== $this->names_exception ) {
+			throw $this->names_exception;
+		}
+
+		return $this->code_names;
+	}
 
 	/** Return the two paired codes at the requested location. */
 	public function list_paired_devices( string $location_id ): array {
@@ -334,6 +347,73 @@ final class PluginTest extends TestCase {
 		self::assertSame( 'NEW', $adapter->create_data['location_id'] );
 		self::assertSame( 'Front Desk', $adapter->create_data['name'] );
 		self::assertArrayNotHasKey( $key, $GLOBALS['sqtwc_transients'] );
+	}
+
+	/** An unrelated name leaves the unnumbered default available. */
+	public function test_create_device_code_defaults_to_the_store_terminal_name_when_unused(): void {
+		$adapter             = new AdminDeviceAdapter();
+		$adapter->code_names = array( 'Front' );
+		$_POST               = array( '_wpnonce' => 'valid', 'environment' => 'sandbox', 'access_token' => 'current-token', 'location_id' => 'LOC' );
+
+		( new Plugin( null, null, null, null, $adapter ) )->ajax_create_device_code();
+
+		self::assertSame( 200, $GLOBALS['sqtwc_last_json_response'][1] );
+		self::assertSame( 'PAIR-ME', $GLOBALS['sqtwc_last_json_response'][0]['code'] );
+		self::assertSame( 'Test Store Terminal', $adapter->create_data['name'] );
+		self::assertSame( 1, $adapter->name_lists );
+	}
+
+	/** Consecutive used names advance the default to the next number. */
+	public function test_create_device_code_numbers_the_default_name_past_used_names(): void {
+		$adapter             = new AdminDeviceAdapter();
+		$adapter->code_names = array( 'Test Store Terminal', 'Test Store Terminal 2' );
+		$_POST               = array( '_wpnonce' => 'valid', 'environment' => 'sandbox', 'access_token' => 'current-token', 'location_id' => 'LOC' );
+
+		( new Plugin( null, null, null, null, $adapter ) )->ajax_create_device_code();
+
+		self::assertSame( 200, $GLOBALS['sqtwc_last_json_response'][1] );
+		self::assertSame( 'PAIR-ME', $GLOBALS['sqtwc_last_json_response'][0]['code'] );
+		self::assertSame( 'Test Store Terminal 3', $adapter->create_data['name'] );
+	}
+
+	/** An available number takes precedence over higher numbers already in use. */
+	public function test_create_device_code_fills_the_first_gap_in_the_numbering(): void {
+		$adapter             = new AdminDeviceAdapter();
+		$adapter->code_names = array( 'Test Store Terminal', 'Test Store Terminal 3' );
+		$_POST               = array( '_wpnonce' => 'valid', 'environment' => 'sandbox', 'access_token' => 'current-token', 'location_id' => 'LOC' );
+
+		( new Plugin( null, null, null, null, $adapter ) )->ajax_create_device_code();
+
+		self::assertSame( 200, $GLOBALS['sqtwc_last_json_response'][1] );
+		self::assertSame( 'PAIR-ME', $GLOBALS['sqtwc_last_json_response'][0]['code'] );
+		self::assertSame( 'Test Store Terminal 2', $adapter->create_data['name'] );
+	}
+
+	/** A failed lookup still creates a code with the unnumbered name. */
+	public function test_create_device_code_falls_back_to_the_base_name_when_the_lookup_fails(): void {
+		$adapter                  = new AdminDeviceAdapter();
+		$adapter->names_exception = new \RuntimeException( 'down' );
+		$_POST                    = array( '_wpnonce' => 'valid', 'environment' => 'sandbox', 'access_token' => 'current-token', 'location_id' => 'LOC' );
+
+		( new Plugin( null, null, null, null, $adapter ) )->ajax_create_device_code();
+
+		self::assertSame( 200, $GLOBALS['sqtwc_last_json_response'][1] );
+		self::assertSame( 'PAIR-ME', $GLOBALS['sqtwc_last_json_response'][0]['code'] );
+		self::assertSame( 'Test Store Terminal', $adapter->create_data['name'] );
+		self::assertSame( 1, $adapter->creates );
+	}
+
+	/** An explicit name needs no lookup. */
+	public function test_create_device_code_with_a_given_name_skips_the_lookup(): void {
+		$adapter = new AdminDeviceAdapter();
+		$_POST   = array( '_wpnonce' => 'valid', 'environment' => 'sandbox', 'access_token' => 'current-token', 'location_id' => 'LOC', 'name' => 'Front Desk' );
+
+		( new Plugin( null, null, null, null, $adapter ) )->ajax_create_device_code();
+
+		self::assertSame( 200, $GLOBALS['sqtwc_last_json_response'][1] );
+		self::assertSame( 'PAIR-ME', $GLOBALS['sqtwc_last_json_response'][0]['code'] );
+		self::assertSame( 'Front Desk', $adapter->create_data['name'] );
+		self::assertSame( 0, $adapter->name_lists );
 	}
 
 	#[RunInSeparateProcess]

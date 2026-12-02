@@ -173,6 +173,26 @@ final class SquareDeviceAdapterTest extends TestCase {
 		self::assertSame( 'ABCD', $result['code'] );
 	}
 
+	/** Naming includes unpaired codes, but only for the requested product and location. */
+	public function test_list_device_code_names_lists_terminal_codes_at_the_location_without_a_status_filter(): void {
+		$spy               = new SpyCodesClient();
+		$spy->listed_codes = array(
+			new DeviceCode( array( 'name' => 'Front', 'productType' => 'TERMINAL_API', 'locationId' => 'LOC', 'status' => 'PAIRED' ) ),
+			new DeviceCode( array( 'name' => 'Back', 'productType' => 'TERMINAL_API', 'locationId' => 'LOC', 'status' => 'UNPAIRED' ) ),
+			new DeviceCode( array( 'productType' => 'TERMINAL_API', 'locationId' => 'LOC' ) ),
+			new DeviceCode( array( 'name' => 'Register', 'productType' => 'SQUARE', 'locationId' => 'LOC' ) ),
+			new DeviceCode( array( 'name' => 'Elsewhere', 'productType' => 'TERMINAL_API', 'locationId' => 'OTHER' ) ),
+		);
+		$client            = (object) array( 'devices' => (object) array( 'codes' => $spy ) );
+
+		$result = ( new SquareDeviceAdapter( $client ) )->list_device_code_names( 'LOC' );
+
+		self::assertSame( 'LOC', $spy->list_request->getLocationId() );
+		self::assertSame( 'TERMINAL_API', $spy->list_request->getProductType() );
+		self::assertNull( $spy->list_request->getStatus() );
+		self::assertSame( array( 'Front', 'Back' ), $result );
+	}
+
 	public function test_list_paired_devices_uses_device_codes_pager_and_returns_checkout_ids(): void {
 		$spy               = new SpyCodesClient();
 		$spy->listed_codes = array(

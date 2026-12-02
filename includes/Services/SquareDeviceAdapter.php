@@ -59,6 +59,29 @@ final class SquareDeviceAdapter {
 	}
 
 	/**
+	 * List named Terminal API device codes regardless of pairing status.
+	 *
+	 * @param string $location_id Square location ID.
+	 * @return array<int,string>
+	 */
+	public function list_device_code_names( string $location_id ): array {
+		$request = new ListCodesRequest(
+			array(
+				'locationId'  => $location_id,
+				'productType' => 'TERMINAL_API',
+			)
+		);
+		$names   = array();
+		foreach ( $this->client->devices->codes->list( $request ) as $code ) {
+			$name = (string) $code->getName();
+			if ( '' !== $name && 'TERMINAL_API' === $code->getProductType() && $location_id === $code->getLocationId() ) {
+				$names[] = $name;
+			}
+		}
+		return $names;
+	}
+
+	/**
 	 * List paired Terminal API devices for a Square location.
 	 *
 	 * The Device Code's deviceId is the identifier accepted by Terminal
