@@ -99,6 +99,7 @@
 	function describeDevice(device) {
 		var parts = [];
 		if (device.label) { parts.push(device.label); }
+		if (device.connected === false) { parts.push(strings.notConnected || 'Not connected to Square'); }
 		if (device.name && !device.label) { parts.push(device.name); }
 		// Square reports Handhelds and other hardware here too; show the type so
 		// nothing is presented as a Terminal when it isn't one.
@@ -145,7 +146,12 @@
 		);
 
 		var template = strings.readersFound || 'Found %1$d paired and %2$d other Terminal(s).';
-		return template.replace('%1$d', String(paired.length)).replace('%2$d', String(account.length));
+		var summary = template.replace('%1$d', String(paired.length)).replace('%2$d', String(account.length));
+		var notConnected = paired.filter(function (device) { return device.connected === false; }).length;
+		if (notConnected > 0) {
+			summary += ' ' + strings.readersNotConnected.replace('%d', String(notConnected));
+		}
+		return summary;
 	}
 
 	/**

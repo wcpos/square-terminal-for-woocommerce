@@ -32,6 +32,23 @@ final class AdminDeviceAdapter {
 	public array $create_data = array();
 	public ?\Throwable $exception = null;
 
+	/** Return the two paired codes at the requested location. */
+	public function list_paired_devices( string $location_id ): array {
+		return array(
+			array( 'id' => 'DEV_FRONT', 'label' => 'Front counter', 'code_id' => 'DC1' ),
+			array( 'id' => 'DEV_BACK', 'label' => 'Back counter', 'code_id' => 'DC2' ),
+		);
+	}
+
+	/** Only the front reader appears in the account lookup. */
+	public function list_account_devices( string $location_id ): array {
+		if ( $this->exception ) {
+			throw $this->exception;
+		}
+
+		return array( array( 'device_code_id' => 'DC1' ) );
+	}
+
 	public function create_device_code( array $data ): array {
 		++$this->creates;
 		$this->create_data = $data;
@@ -222,6 +239,28 @@ final class PluginTest extends TestCase {
 		$plugin->ajax_create_device_code();
 		self::assertSame( 403, $GLOBALS['sqtwc_last_json_response'][1] );
 		self::assertSame( 0, $adapter->creates );
+	}
+
+	/** Check readers exposes the match for each paired code. */
+	public function test_list_devices_marks_each_paired_reader_connected_or_not(): void {
+		$_POST = array( '_wpnonce' => 'valid', 'location_id' => 'LOC' );
+		( new Plugin( null, null, null, null, new AdminDeviceAdapter() ) )->ajax_list_devices();
+
+		$paired = $GLOBALS['sqtwc_last_json_response'][0]['paired'];
+		self::assertSame( array( 'DC1', 'DC2' ), array_column( $paired, 'code_id' ) );
+		self::assertSame( array( true, false ), array_column( $paired, 'connected' ) );
+	}
+
+	/** Check readers reports a failed account lookup without flagging a reader. */
+	public function test_list_devices_marks_nothing_when_the_account_lookup_fails(): void {
+		$_POST              = array( '_wpnonce' => 'valid', 'location_id' => 'LOC' );
+		$adapter            = new AdminDeviceAdapter();
+		$adapter->exception = new \RuntimeException( 'outage' );
+		( new Plugin( null, null, null, null, $adapter ) )->ajax_list_devices();
+
+		$response = $GLOBALS['sqtwc_last_json_response'][0];
+		self::assertSame( array( null, null ), array_column( $response['paired'], 'connected' ) );
+		self::assertNotEmpty( $response['account_error'] );
 	}
 
 	public function test_create_device_code_uses_current_location_and_clears_its_discovery_cache(): void {
