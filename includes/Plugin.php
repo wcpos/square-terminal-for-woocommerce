@@ -157,13 +157,13 @@ final class Plugin {
 		}
 
 		$name = sanitize_text_field( $request['name'] ?? '' );
-		if ( '' === $name ) {
-			/* translators: %s: Store name. */
-			$name = sprintf( __( '%s Terminal', 'square-terminal-for-woocommerce' ), get_bloginfo( 'name' ) );
-		}
 
 		try {
-			$result = $this->create_device_adapter( $credentials['access_token'], $credentials['environment'] )->create_device_code(
+			$adapter = $this->create_device_adapter( $credentials['access_token'], $credentials['environment'] );
+			if ( '' === $name ) {
+				$name = $this->default_device_code_name( $adapter, $credentials['location_id'] );
+			}
+			$result = $adapter->create_device_code(
 				array(
 					'location_id'     => $credentials['location_id'],
 					'name'            => $name,
@@ -185,6 +185,30 @@ final class Plugin {
 		} catch ( Throwable $exception ) {
 			$this->send_ajax_response( $this->mapped_admin_error_response( $exception ) );
 		}
+	}
+
+	/**
+	 * Choose the first unused default Terminal name at this location.
+	 *
+	 * @param object $adapter     Square device adapter.
+	 * @param string $location_id Square location ID.
+	 */
+	private function default_device_code_name( object $adapter, string $location_id ): string {
+		/* translators: %s: Store name. */
+		$name = sprintf( __( '%s Terminal', 'square-terminal-for-woocommerce' ), get_bloginfo( 'name' ) );
+		try {
+			$names = $adapter->list_device_code_names( $location_id );
+		} catch ( Throwable ) {
+			Logger::warning( 'Square device code name lookup failed', array( 'location_id' => $location_id ) );
+			return $name;
+		}
+
+		$limit = count( $names ) + 2;
+		for ( $number = 2; $number <= $limit && in_array( $name, $names, true ); ++$number ) {
+			/* translators: 1: Store name, 2: Terminal number. */
+			$name = sprintf( __( '%1$s Terminal %2$d', 'square-terminal-for-woocommerce' ), get_bloginfo( 'name' ), $number );
+		}
+		return $name;
 	}
 
 	/**
