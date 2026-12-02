@@ -8,6 +8,7 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use WCPOS\WooCommercePOS\SquareTerminal\Gateway;
+use WCPOS\WooCommercePOS\SquareTerminal\ReaderRefusalNotice;
 use WCPOS\WooCommercePOS\SquareTerminal\Server\Refund_Reask;
 use WCPOS\WooCommercePOS\SquareTerminal\Server\Square_Server_Provider;
 use WCPOS\WooCommercePOS\SquareTerminal\Settings;
@@ -42,6 +43,7 @@ final class SquareServerProviderTest extends TestCase {
 	private const ROW = 'a3f1c2d4-1111-4222-8333-444455556666';
 
 	protected function setUp(): void {
+		$GLOBALS['sqtwc_transients'] = array();
 		$GLOBALS['sqtwc_options'] = array(
 			'woocommerce_sqtwc_settings' => array(
 				'environment'             => 'sandbox',
@@ -229,13 +231,53 @@ final class SquareServerProviderTest extends TestCase {
 
 	public function test_a_merchant_not_authorized_create_is_final_with_a_4xx_and_names_the_pairing(): void {
 		$this->square->queue[] = self::json( 400, array( 'errors' => array( array( 'category' => 'INVALID_REQUEST_ERROR', 'code' => 'BAD_REQUEST', 'detail' => 'Merchant not authorized for device_id=DEV_X' ) ) ) );
+		$this->square->queue[] = self::json( 200, array( 'device_codes' => array(
+			array( 'id' => 'DC1', 'name' => 'Front counter', 'device_id' => 'DEV_X', 'product_type' => 'TERMINAL_API', 'location_id' => 'LOC1', 'status' => 'PAIRED' ),
+		) ) );
 		$error = $this->adapter()->create_reader_action( $this->row(), 'DEV_X' );
 		$this->assertInstanceOf( \WP_Error::class, $error );
 		$this->assertSame( 'wcpos_provider_error', $error->get_error_code() );
 		$this->assertSame( 400, $error->get_error_data()['status'] );
 		$this->assertArrayNotHasKey( 'indeterminate', $error->get_error_data() );
 		$this->assertSame( 'BAD_REQUEST', $error->get_error_data()['detail']['error_code'] );
-		$this->assertSame( 'Square says this terminal is not authorized for the connected Square account. Sign out on the terminal, then pair it again with a new device code from the plugin settings.', $error->get_error_message() );
+		$this->assertSame( "This terminal isn't connected to Square. Use another terminal or payment method and ask a manager to re-pair it.", $error->get_error_message() );
+		$this->assertStringContainsString( 'Create Device Code', $error->get_error_data()['detail']['admin_message'] );
+		$this->assertSame( 'Front counter', ReaderRefusalNotice::all()['DEV_X']['label'] );
+		$this->assertCount( 2, $this->square->requests );
+		$this->assertSame( '/v2/devices/codes', $this->square->requests[1]->getUri()->getPath() );
+	}
+
+	public function test_a_repeat_not_authorized_refusal_skips_the_label_lookup(): void {
+		ReaderRefusalNotice::record( 'DEV_X', 'Front counter' );
+		$GLOBALS['sqtwc_transients'][ ReaderRefusalNotice::TRANSIENT ]['value']['DEV_X']['time'] = 1;
+		$this->square->queue[] = self::json( 400, array( 'errors' => array( array( 'category' => 'INVALID_REQUEST_ERROR', 'code' => 'BAD_REQUEST', 'detail' => 'Merchant not authorized for device_id=DEV_X' ) ) ) );
+		$error = $this->adapter()->create_reader_action( $this->row(), 'DEV_X' );
+		$this->assertInstanceOf( \WP_Error::class, $error );
+		$this->assertCount( 1, $this->square->requests );
+		$this->assertSame( 'Front counter', ReaderRefusalNotice::all()['DEV_X']['label'] );
+		$this->assertGreaterThan( 1, ReaderRefusalNotice::all()['DEV_X']['time'] );
+	}
+
+	public function test_a_not_authorized_refusal_is_recorded_even_when_the_label_lookup_fails(): void {
+		$this->square->queue[] = self::json( 400, array( 'errors' => array( array( 'category' => 'INVALID_REQUEST_ERROR', 'code' => 'BAD_REQUEST', 'detail' => 'Merchant not authorized for device_id=DEV_X' ) ) ) );
+		$this->square->queue[] = self::error( 500, 'INTERNAL_SERVER_ERROR' );
+		$error = $this->adapter()->create_reader_action( $this->row(), 'DEV_X' );
+		$this->assertInstanceOf( \WP_Error::class, $error );
+		$this->assertSame( 'wcpos_provider_error', $error->get_error_code() );
+		$this->assertSame( 400, $error->get_error_data()['status'] );
+		$this->assertSame( 'BAD_REQUEST', $error->get_error_data()['detail']['error_code'] );
+		$this->assertStringContainsString( 'Create Device Code', $error->get_error_data()['detail']['admin_message'] );
+		$this->assertSame( "This terminal isn't connected to Square. Use another terminal or payment method and ask a manager to re-pair it.", $error->get_error_message() );
+		$this->assertSame( '', ReaderRefusalNotice::all()['DEV_X']['label'] );
+		$this->assertCount( 2, $this->square->requests );
+	}
+
+	public function test_other_create_refusals_record_no_notice(): void {
+		$this->square->queue[] = self::error( 404, 'NOT_FOUND' );
+		$error = $this->adapter()->create_reader_action( $this->row(), 'DEV_X' );
+		$this->assertInstanceOf( \WP_Error::class, $error );
+		$this->assertSame( array(), ReaderRefusalNotice::all() );
+		$this->assertCount( 1, $this->square->requests );
 	}
 
 	public function test_a_refused_create_never_answers_401_or_403(): void {

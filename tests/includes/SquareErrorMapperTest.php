@@ -6,6 +6,10 @@ use PHPUnit\Framework\TestCase;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareErrorMapper;
 
 final class SquareErrorMapperTest extends TestCase {
+	protected function setUp(): void {
+		$GLOBALS['sqtwc_transients'] = array();
+	}
+
 	/**
 	 * @return array<string,array{string,string,bool,string}>
 	 */
@@ -49,7 +53,17 @@ final class SquareErrorMapperTest extends TestCase {
 
 		self::assertFalse( $result['retriable'] );
 		self::assertSame( 400, $result['http_status'] );
-		self::assertSame( 'Square says this terminal is not authorized for the connected Square account. Sign out on the terminal, then pair it again with a new device code from the plugin settings.', $result['cashier_message'] );
+		self::assertSame( "This terminal isn't connected to Square. Use another terminal or payment method and ask a manager to re-pair it.", $result['cashier_message'] );
+		self::assertStringContainsString( 'Create Device Code', $result['admin_message'] );
+		self::assertTrue( $result['reader_not_connected'] );
+	}
+
+	public function test_other_refusals_carry_no_admin_message(): void {
+		foreach ( array( 'INVALID_REQUEST_ERROR' => 'INVALID_LOCATION', 'API_ERROR' => 'INTERNAL_SERVER_ERROR' ) as $category => $code ) {
+			$result = ( new SquareErrorMapper() )->map( array( 'category' => $category, 'code' => $code ) );
+			self::assertSame( '', $result['admin_message'] );
+			self::assertFalse( $result['reader_not_connected'] );
+		}
 	}
 
 	public function test_timeout_exception_is_retriable_without_exposing_raw_message(): void {
