@@ -41,6 +41,10 @@ final class SquareErrorMapper {
 		}
 
 		if ( 'INVALID_REQUEST_ERROR' === $category ) {
+			if ( 0 === strpos( $normalized['detail'], 'Merchant not authorized for device_id' ) ) {
+				return $this->result( false, __( 'Square says this terminal is not authorized for the connected Square account. Sign out on the terminal, then pair it again with a new device code from the plugin settings.', 'square-terminal-for-woocommerce' ), $normalized );
+			}
+
 			if ( in_array( $code, array( 'NOT_FOUND', 'DEVICE_NOT_FOUND' ), true ) ) {
 				return $this->result( false, __( 'This terminal is no longer paired. Choose another terminal or pair it again.', 'square-terminal-for-woocommerce' ), $normalized );
 			}
