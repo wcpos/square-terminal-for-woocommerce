@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file. Release notes for each version live in `docs/releases/`.
 
+## [1.0.2] - 2026-12-02
+
+A fix release for 1.0.1, for WCPOS 2.0. It makes a Terminal that is paired but not connected to Square visible before and after a refused payment.
+
+### Fixed
+
+- A Square device code can read as paired even though its Terminal never connected to Square for Terminal API payments. Square then refuses every payment sent to it. The reader list in WCPOS and the WCPOS Pro panel now labels such a Terminal "Not connected to Square". The label is a warning only: the Terminal stays listed and selectable. If Square cannot be asked, nothing is labelled. "Check readers" in the plugin settings flags the same Terminals and counts them.
+- When Square refuses a payment because the Terminal isn't connected, the cashier now sees "This terminal isn't connected to Square. Use another terminal or payment method and ask a manager to re-pair it." The steps for a manager go to the plugin log, the error detail and, on the plugin's own payment panel, the order's payment log.
+
+### Added
+
+- A dismissible WP Admin warning, shown to users who can manage WooCommerce, names each Terminal Square refused this way and links to Create Device Code. It clears itself after a week.
+
+### Changed
+
+- Create Device Code with no name now picks the first unused name in "<store> Terminal", "<store> Terminal 2", "<store> Terminal 3", … for the location, so several Terminals no longer share one name.
+
 ## [1.0.1] - 2026-12-02
 
 A fix release for 1.0.0, for WCPOS 2.0.
