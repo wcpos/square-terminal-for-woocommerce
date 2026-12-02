@@ -222,8 +222,36 @@ final class SquareServerProviderTest extends TestCase {
 		$error = $this->adapter()->create_reader_action( $this->row(), 'DEV_GONE' );
 		$this->assertInstanceOf( \WP_Error::class, $error );
 		$this->assertSame( 'wcpos_provider_error', $error->get_error_code() );
+		$this->assertSame( 400, $error->get_error_data()['status'] );
 		$this->assertArrayNotHasKey( 'indeterminate', $error->get_error_data() );
 		$this->assertSame( 'NOT_FOUND', $error->get_error_data()['detail']['error_code'] );
+	}
+
+	public function test_a_merchant_not_authorized_create_is_final_with_a_4xx_and_names_the_pairing(): void {
+		$this->square->queue[] = self::json( 400, array( 'errors' => array( array( 'category' => 'INVALID_REQUEST_ERROR', 'code' => 'BAD_REQUEST', 'detail' => 'Merchant not authorized for device_id=DEV_X' ) ) ) );
+		$error = $this->adapter()->create_reader_action( $this->row(), 'DEV_X' );
+		$this->assertInstanceOf( \WP_Error::class, $error );
+		$this->assertSame( 'wcpos_provider_error', $error->get_error_code() );
+		$this->assertSame( 400, $error->get_error_data()['status'] );
+		$this->assertArrayNotHasKey( 'indeterminate', $error->get_error_data() );
+		$this->assertSame( 'BAD_REQUEST', $error->get_error_data()['detail']['error_code'] );
+		$this->assertSame( 'Square says this terminal is not authorized for the connected Square account. Sign out on the terminal, then pair it again with a new device code from the plugin settings.', $error->get_error_message() );
+	}
+
+	public function test_a_refused_create_never_answers_401_or_403(): void {
+		$this->square->queue[] = self::json( 401, array( 'errors' => array( array( 'category' => 'AUTHENTICATION_ERROR', 'code' => 'UNAUTHORIZED' ) ) ) );
+		$error = $this->adapter()->create_reader_action( $this->row(), 'DEV_X' );
+		$this->assertInstanceOf( \WP_Error::class, $error );
+		$this->assertSame( 400, $error->get_error_data()['status'] );
+		$this->assertArrayNotHasKey( 'indeterminate', $error->get_error_data() );
+	}
+
+	public function test_a_refused_fetch_keeps_502_because_the_leg_may_be_live(): void {
+		$this->square->queue[] = self::error( 400, 'BAD_REQUEST' );
+		$error = $this->adapter()->fetch( 'sandbox:TC1' );
+		$this->assertInstanceOf( \WP_Error::class, $error );
+		$this->assertSame( 'wcpos_provider_error', $error->get_error_code() );
+		$this->assertSame( 502, $error->get_error_data()['status'] );
 	}
 
 	public function test_fetch_maps_live_checkout_states_without_reading_payments(): void {

@@ -185,7 +185,9 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 				return self::unanswered( $e, 'create' );
 			}
 
-			return self::provider_error( $e );
+			// An answered refusal made no checkout. End the leg with a 4xx; a 5xx would make
+			// the app and pay panel retry it as a lost connection.
+			return self::provider_error( $e, ( new SquareErrorMapper() )->map( $e )['http_status'] );
 		} catch ( Throwable $e ) {
 			// Transport loss: the checkout may exist. Free keeps the row pending; the replay carries the
 			// same idempotency key, and Square hands back the checkout the lost response made.
@@ -729,9 +731,10 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 	 * A definitive provider error: a short translated message for the cashier (the existing error
 	 * mapper's), the raw exception in the detail and the log.
 	 *
-	 * @param Throwable $e Exception.
+	 * @param Throwable $e      Exception.
+	 * @param int       $status HTTP status for the caller.
 	 */
-	private static function provider_error( Throwable $e ): \WP_Error {
+	private static function provider_error( Throwable $e, int $status = 502 ): \WP_Error {
 		$detail = self::detail( $e );
 		Logger::warning( 'Square refused a request', $detail );
 
@@ -739,7 +742,7 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 			'wcpos_provider_error',
 			( new SquareErrorMapper() )->map( $e )['cashier_message'],
 			array(
-				'status' => 502,
+				'status' => $status,
 				'detail' => $detail,
 			)
 		);

@@ -38,6 +38,20 @@ final class SquareErrorMapperTest extends TestCase {
 		self::assertSame( 'provider-only secret detail', $result['log_context']['detail'] );
 	}
 
+	public function test_merchant_not_authorized_names_the_pairing(): void {
+		$result = ( new SquareErrorMapper() )->map(
+			array(
+				'category' => 'INVALID_REQUEST_ERROR',
+				'code'     => 'BAD_REQUEST',
+				'detail'   => 'Merchant not authorized for device_id=DEV_X',
+			)
+		);
+
+		self::assertFalse( $result['retriable'] );
+		self::assertSame( 400, $result['http_status'] );
+		self::assertSame( 'Square says this terminal is not authorized for the connected Square account. Sign out on the terminal, then pair it again with a new device code from the plugin settings.', $result['cashier_message'] );
+	}
+
 	public function test_timeout_exception_is_retriable_without_exposing_raw_message(): void {
 		$result = ( new SquareErrorMapper() )->map( new \RuntimeException( 'cURL timeout containing provider detail' ) );
 
