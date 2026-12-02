@@ -210,7 +210,21 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 
 			// An answered refusal made no checkout. End the leg with a 4xx; a 5xx would make
 			// the app and pay panel retry it as a lost connection.
-			return self::provider_error( $e, ( new SquareErrorMapper() )->map( $e )['http_status'] );
+			$mapped = ( new SquareErrorMapper() )->map( $e );
+			if ( $mapped['reader_not_connected'] ) {
+				if ( \WCPOS\WooCommercePOS\SquareTerminal\ReaderRefusalNotice::has( $reader_id ) ) {
+					\WCPOS\WooCommercePOS\SquareTerminal\ReaderRefusalNotice::record( $reader_id );
+				} else {
+					try {
+						$adapter = new SquareDeviceAdapter( $this->factory->create( null, Settings::get_environment(), array( 'maxRetries' => 0 ) ) );
+						$labels  = array_column( $adapter->list_paired_devices( Settings::get_location_id() ), 'label', 'id' );
+					} catch ( Throwable ) {
+						$labels = array();
+					}
+					\WCPOS\WooCommercePOS\SquareTerminal\ReaderRefusalNotice::record( $reader_id, $labels[ $reader_id ] ?? '' );
+				}
+			}
+			return self::provider_error( $e, $mapped['http_status'], $mapped );
 		} catch ( Throwable $e ) {
 			// Transport loss: the checkout may exist. Free keeps the row pending; the replay carries the
 			// same idempotency key, and Square hands back the checkout the lost response made.
@@ -756,14 +770,19 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 	 *
 	 * @param Throwable $e      Exception.
 	 * @param int       $status HTTP status for the caller.
+	 * @param array|null $mapped Already mapped create refusal.
 	 */
-	private static function provider_error( Throwable $e, int $status = 502 ): \WP_Error {
+	private static function provider_error( Throwable $e, int $status = 502, ?array $mapped = null ): \WP_Error {
+		$mapped ??= ( new SquareErrorMapper() )->map( $e );
 		$detail = self::detail( $e );
+		if ( '' !== $mapped['admin_message'] ) {
+			$detail['admin_message'] = $mapped['admin_message'];
+		}
 		Logger::warning( 'Square refused a request', $detail );
 
 		return new \WP_Error(
 			'wcpos_provider_error',
-			( new SquareErrorMapper() )->map( $e )['cashier_message'],
+			$mapped['cashier_message'],
 			array(
 				'status' => $status,
 				'detail' => $detail,

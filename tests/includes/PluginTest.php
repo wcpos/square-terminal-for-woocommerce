@@ -6,6 +6,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use WCPOS\WooCommercePOS\SquareTerminal\Gateway;
 use WCPOS\WooCommercePOS\SquareTerminal\Plugin;
+use WCPOS\WooCommercePOS\SquareTerminal\ReaderRefusalNotice;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareClientFactory;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareDeviceAdapter;
 use WCPOS\WooCommercePOS\SquareTerminal\Settings;
@@ -101,6 +102,52 @@ final class PluginTest extends TestCase {
 		$GLOBALS['sqtwc_caps_checked']     = array();
 		$_POST                             = array();
 		Settings::reset_cache_for_tests();
+	}
+
+	public function test_reader_refusal_notice_names_the_reader_and_links_to_pairing(): void {
+		ReaderRefusalNotice::record( 'DEV_A', 'Front counter' );
+		ReaderRefusalNotice::record( 'DEV_B' );
+		ob_start();
+		( new Plugin() )->render_square_notice();
+		$output = ob_get_clean();
+		self::assertStringContainsString( 'Front counter, DEV_B', $output );
+		self::assertStringContainsString( 'section=sqtwc#sqtwc-create-device-code', $output );
+		self::assertStringContainsString( 'action=sqtwc_dismiss_reader_notice', $output );
+		self::assertStringContainsString( 'notice-warning', $output );
+		self::assertSame( WEEK_IN_SECONDS, $GLOBALS['sqtwc_transients'][ ReaderRefusalNotice::TRANSIENT ]['expiration'] );
+	}
+
+	public function test_reader_refusal_notice_is_hidden_from_users_who_cannot_manage_woocommerce(): void {
+		ReaderRefusalNotice::record( 'DEV_A', 'Front counter' );
+		$GLOBALS['sqtwc_current_user_can'] = false;
+		ob_start();
+		( new Plugin() )->render_square_notice();
+		self::assertSame( '', ob_get_clean() );
+	}
+
+	public function test_dismissing_the_reader_notice_clears_it_and_needs_a_nonce(): void {
+		ReaderRefusalNotice::record( 'DEV_A' );
+		$plugin = new Plugin();
+		$_GET['_wpnonce'] = 'valid';
+		try {
+			$plugin->handle_dismiss_reader_notice();
+			self::fail( 'Expected a settings redirect.' );
+		} catch ( \SQTWC_Redirect $redirect ) {
+			self::assertStringContainsString( 'sqtwc_reader_notice_dismissed', $redirect->getMessage() );
+		}
+		self::assertSame( array(), ReaderRefusalNotice::all() );
+
+		ReaderRefusalNotice::record( 'DEV_B' );
+		$GLOBALS['sqtwc_nonce_valid'] = false;
+		try {
+			$plugin->handle_dismiss_reader_notice();
+			self::fail( 'Expected a nonce rejection.' );
+		} catch ( \RuntimeException $exception ) {
+			self::assertStringStartsWith( 'wp_die:', $exception->getMessage() );
+		} finally {
+			unset( $_GET['_wpnonce'] );
+		}
+		self::assertTrue( ReaderRefusalNotice::has( 'DEV_B' ) );
 	}
 
 	public function test_order_status_change_cancels_open_attempt_with_eight_second_timeout(): void {

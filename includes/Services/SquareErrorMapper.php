@@ -17,7 +17,7 @@ final class SquareErrorMapper {
 	 * Map a Square error array, SDK exception, or transport exception.
 	 *
 	 * @param array<string,mixed>|Throwable $error Provider error.
-	 * @return array{retriable:bool,http_status:int,cashier_message:string,log_context:array<string,mixed>}
+	 * @return array{retriable:bool,http_status:int,cashier_message:string,log_context:array<string,mixed>,admin_message:string,reader_not_connected:bool}
 	 */
 	public function map( $error ): array {
 		$normalized = $this->normalize( $error );
@@ -42,7 +42,14 @@ final class SquareErrorMapper {
 
 		if ( 'INVALID_REQUEST_ERROR' === $category ) {
 			if ( 0 === strpos( $normalized['detail'], 'Merchant not authorized for device_id' ) ) {
-				return $this->result( false, __( 'Square says this terminal is not authorized for the connected Square account. Sign out on the terminal, then pair it again with a new device code from the plugin settings.', 'square-terminal-for-woocommerce' ), $normalized );
+				return $this->result(
+					false,
+					__( "This terminal isn't connected to Square. Use another terminal or payment method and ask a manager to re-pair it.", 'square-terminal-for-woocommerce' ),
+					$normalized,
+					400,
+					__( 'Square refused this Terminal: it is paired but not connected to Square for Terminal API payments. A manager should sign out on the Terminal, then pair it again with a new device code (WooCommerce > Settings > Payments > Square Terminal > Create Device Code).', 'square-terminal-for-woocommerce' ),
+					true
+				);
 			}
 
 			if ( in_array( $code, array( 'NOT_FOUND', 'DEVICE_NOT_FOUND' ), true ) ) {
@@ -123,9 +130,11 @@ final class SquareErrorMapper {
 	 * @param string              $message   Safe cashier message.
 	 * @param array<string,mixed> $context   Private provider context.
 	 * @param int|null            $http_status HTTP status override.
-	 * @return array{retriable:bool,http_status:int,cashier_message:string,log_context:array<string,mixed>}
+	 * @param string              $admin_message Manager instructions.
+	 * @param bool                $reader_not_connected Whether Square refused this reader's connection.
+	 * @return array{retriable:bool,http_status:int,cashier_message:string,log_context:array<string,mixed>,admin_message:string,reader_not_connected:bool}
 	 */
-	private function result( bool $retriable, string $message, array $context, ?int $http_status = null ): array {
+	private function result( bool $retriable, string $message, array $context, ?int $http_status = null, string $admin_message = '', bool $reader_not_connected = false ): array {
 		unset( $context['transport'] );
 
 		// 'code' is redacted by Logger, which cannot distinguish a Square error
@@ -137,6 +146,8 @@ final class SquareErrorMapper {
 			'http_status'     => $http_status ?? ( $retriable ? 502 : 400 ),
 			'cashier_message' => $message,
 			'log_context'     => $context,
+			'admin_message'   => $admin_message,
+			'reader_not_connected' => $reader_not_connected,
 		);
 	}
 }

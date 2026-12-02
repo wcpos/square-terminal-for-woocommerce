@@ -140,6 +140,23 @@ final class AjaxHandler {
 				Logger::error( 'Square Terminal checkout creation failed', $mapped['log_context'] );
 				if ( ! $mapped['retriable'] || 1 === $attempt ) {
 					OrderMeta::append_log( $order, 'error', $mapped['cashier_message'] );
+					if ( '' !== $mapped['admin_message'] ) {
+						OrderMeta::append_log( $order, 'error', $mapped['admin_message'] );
+					}
+					if ( $mapped['reader_not_connected'] ) {
+						if ( ReaderRefusalNotice::has( $create_data['device_id'] ) ) {
+							ReaderRefusalNotice::record( $create_data['device_id'] );
+						} else {
+							$label = '';
+							foreach ( Gateway::get_available_devices( Settings::get_environment() ) as $device ) {
+								if ( $device['id'] === $create_data['device_id'] ) {
+									$label = $device['label'];
+									break;
+								}
+							}
+							ReaderRefusalNotice::record( $create_data['device_id'], $label );
+						}
+					}
 					if ( ! $mapped['retriable'] && 'IDEMPOTENCY_KEY_REUSED' !== (string) ( $mapped['log_context']['code'] ?? '' ) ) {
 						// Terminal failure: close the attempt so a fresh create is allowed.
 						// Retriable exhaustion keeps the attempt so a later retry resumes

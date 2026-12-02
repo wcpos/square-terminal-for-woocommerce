@@ -80,6 +80,7 @@ final class Plugin {
 		add_action( 'admin_post_sqtwc_square_connect', array( $this, 'handle_square_connect' ) );
 		add_action( 'admin_post_sqtwc_square_callback', array( $this, 'handle_square_callback' ) );
 		add_action( 'admin_post_sqtwc_square_disconnect', array( $this, 'handle_square_disconnect' ) );
+		add_action( 'admin_post_sqtwc_dismiss_reader_notice', array( $this, 'handle_dismiss_reader_notice' ) );
 		add_action( 'woocommerce_order_status_changed', array( $this, 'cancel_open_attempt_on_order_status_change' ), 10, 4 );
 		add_action( 'woocommerce_order_status_changed', array( $this, 'clear_pos_hold_on_manual_pending' ), 10, 4 );
 		add_action( 'rest_api_init', array( $this, 'register_rest_routes' ) );
@@ -269,6 +270,13 @@ final class Plugin {
 		$this->redirect_to_settings( 'sqtwc_disconnected' );
 	}
 
+	/** Dismiss the reader warning and return to gateway settings. */
+	public function handle_dismiss_reader_notice(): void {
+		$this->guard_admin_redirect( 'sqtwc_dismiss_reader_notice' );
+		ReaderRefusalNotice::clear();
+		$this->redirect_to_settings( 'sqtwc_reader_notice_dismissed' );
+	}
+
 	/**
 	 * Return the environment requested by the connect link, if any.
 	 *
@@ -342,9 +350,34 @@ final class Plugin {
 	 * Render the result of a Square connection redirect.
 	 */
 	public function render_square_notice(): void {
+		$readers = current_user_can( 'manage_woocommerce' ) ? ReaderRefusalNotice::all() : array();
+		if ( $readers ) {
+			$names = array();
+			foreach ( $readers as $device_id => $reader ) {
+				$names[] = '' !== $reader['label'] ? $reader['label'] : $device_id;
+			}
+			$action      = 'sqtwc_dismiss_reader_notice';
+			$dismiss_url = add_query_arg(
+				array(
+					'action'   => $action,
+					'_wpnonce' => wp_create_nonce( $action ),
+				),
+				admin_url( 'admin-post.php' )
+			);
+			printf(
+				'<div class="notice notice-warning"><p>%1$s <a href="%2$s">%3$s</a> | <a href="%4$s">%5$s</a></p></div>',
+				/* translators: %s: Comma-separated reader names. */
+				esc_html( sprintf( __( 'Square Terminal: Square refused a payment on %s because it isn\'t connected to Square. Sign out on the Terminal, then pair it again with a new device code.', 'square-terminal-for-woocommerce' ), implode( ', ', $names ) ) ),
+				esc_url( admin_url( 'admin.php?page=wc-settings&tab=checkout&section=sqtwc' ) . '#sqtwc-create-device-code' ),
+				esc_html__( 'Create Device Code', 'square-terminal-for-woocommerce' ),
+				esc_url( $dismiss_url ),
+				esc_html__( 'Dismiss', 'square-terminal-for-woocommerce' )
+			);
+		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only result of an admin redirect.
 		$notice = isset( $_GET['sqtwc_notice'] ) ? sanitize_text_field( wp_unslash( $_GET['sqtwc_notice'] ) ) : '';
 		$notices = array(
+			'sqtwc_reader_notice_dismissed' => array( 'success', __( 'Terminal warning dismissed.', 'square-terminal-for-woocommerce' ) ),
 			'sqtwc_connected'        => array( 'success', __( 'Square account connected.', 'square-terminal-for-woocommerce' ) ),
 			'sqtwc_disconnected'     => array( 'success', __( 'Square account disconnected.', 'square-terminal-for-woocommerce' ) ),
 			'sqtwc_connect_declined' => array( 'error', __( 'Square connection was cancelled.', 'square-terminal-for-woocommerce' ) ),

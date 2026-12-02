@@ -3,6 +3,7 @@ namespace WCPOS\WooCommercePOS\SquareTerminal\Tests\Includes;
 
 use PHPUnit\Framework\TestCase;
 use WCPOS\WooCommercePOS\SquareTerminal\AjaxHandler;
+use WCPOS\WooCommercePOS\SquareTerminal\ReaderRefusalNotice;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\CheckoutReconciler;
 use WCPOS\WooCommercePOS\SquareTerminal\Settings;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Exceptions\SquareApiException;
@@ -87,6 +88,7 @@ final class LifecycleAdapter {
 
 final class AjaxHandlerTest extends TestCase {
 	protected function setUp(): void {
+		$GLOBALS['sqtwc_transients']        = array();
 		$GLOBALS['sqtwc_orders']            = array();
 		$GLOBALS['sqtwc_current_user_can']  = false;
 		$GLOBALS['sqtwc_is_user_logged_in'] = false;
@@ -279,6 +281,29 @@ final class AjaxHandlerTest extends TestCase {
 		self::assertSame( 'The configured Square location is invalid. Check plugin settings.', $result['cashier_message'] );
 		self::assertStringNotContainsString( 'raw provider', json_encode( $result ) );
 		self::assertSame( 1, $adapter->creates );
+	}
+
+	public function test_not_authorized_create_logs_admin_steps_and_records_the_reader(): void {
+		$order                       = new \SQTWC_Test_Order( 99 );
+		$GLOBALS['sqtwc_orders'][99] = $order;
+		$adapter                     = new LifecycleAdapter();
+		$adapter->create_results[]   = new SquareApiException( 'failed', 400, array( 'errors' => array(
+			array( 'category' => 'INVALID_REQUEST_ERROR', 'code' => 'BAD_REQUEST', 'detail' => 'Merchant not authorized for device_id=D' ),
+		) ) );
+		$result = ( new AjaxHandler( $adapter ) )->create_terminal_checkout( array( 'order_id' => 99, 'device_id' => 'D', 'order_key' => 'key' ) );
+		$cashier = "This terminal isn't connected to Square. Use another terminal or payment method and ask a manager to re-pair it.";
+		$admin = 'Square refused this Terminal: it is paired but not connected to Square for Terminal API payments. A manager should sign out on the Terminal, then pair it again with a new device code (WooCommerce > Settings > Payments > Square Terminal > Create Device Code).';
+		$messages = array_column( $order->get_meta( '_sqtwc_payment_log', true ), 'msg' );
+
+		self::assertSame( 400, $result['status'] );
+		self::assertSame( $cashier, $result['cashier_message'] );
+		self::assertStringNotContainsString( $admin, json_encode( $result ) );
+		self::assertArrayNotHasKey( 'admin_message', $result );
+		self::assertFalse( $result['retriable'] );
+		self::assertSame( '', $order->get_meta( '_sqtwc_current_attempt_id', true ) );
+		self::assertContains( $cashier, $messages );
+		self::assertContains( $admin, $messages );
+		self::assertTrue( ReaderRefusalNotice::has( 'D' ) );
 	}
 
 	public function test_non_retriable_create_failure_closes_attempt_and_allows_second_create(): void {
