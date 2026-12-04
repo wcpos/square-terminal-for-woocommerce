@@ -415,6 +415,28 @@ final class SquareOAuthTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	public function test_a_failed_renewal_waits_before_trying_again(): void {
+		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'  => 'old-access',
+			'refresh_token' => 'single-use-refresh',
+			'environment'   => 'production',
+		);
+		Settings::reset_cache_for_tests();
+		OAuthTestClientFactory::$exception = new SquareException( 'timeout' );
+
+		// While Square's OAuth endpoint is down, every token read must not wait on it again.
+		self::assertSame( 'old-access', Settings::get_access_token_for( 'production' ) );
+		self::assertSame( 'old-access', Settings::get_access_token_for( 'production' ) );
+		self::assertCount( 1, OAuthTestClientFactory::$requests );
+
+		unset( $GLOBALS['sqtwc_transients']['sqtwc_oauth_renew_backoff'] );
+		self::assertSame( 'old-access', Settings::get_access_token_for( 'production' ) );
+		self::assertCount( 2, OAuthTestClientFactory::$requests );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_a_renewal_finished_by_another_request_is_not_repeated(): void {
 		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
 		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(

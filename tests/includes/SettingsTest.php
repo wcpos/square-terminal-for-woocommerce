@@ -7,4 +7,18 @@ final class SettingsTest extends TestCase { protected function setUp(): void { $
  public function test_explicit_webhook_notification_url(): void { $GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings']=['webhook_notification_url'=>'https://dev-pro.wcpos.com/wp-json/sqtwc/v1/webhook']; Settings::reset_cache_for_tests(); self::assertSame('https://dev-pro.wcpos.com/wp-json/sqtwc/v1/webhook', Settings::get_webhook_notification_url()); }
  public function test_collection_method_defaults_to_terminal_and_accepts_only_pos_app(): void { self::assertSame('terminal', Settings::get_collection_method()); $GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings']=['collection_method'=>'pos_app']; Settings::reset_cache_for_tests(); self::assertSame('pos_app', Settings::get_collection_method()); $GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings']=['collection_method'=>'other']; Settings::reset_cache_for_tests(); self::assertSame('terminal', Settings::get_collection_method()); }
  public function test_pos_application_id_and_callback_url_accessors(): void { $GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings']=['pos_application_id'=>'sq0idp-production']; Settings::reset_cache_for_tests(); self::assertSame('sq0idp-production', Settings::get_pos_application_id()); self::assertSame('https://wcpos.local/wp-json/sqtwc/v1/pos-callback', Settings::get_pos_callback_url()); }
+
+ public function test_an_expired_connection_never_falls_back_to_a_manual_token(): void {
+	$option = \WCPOS\WooCommercePOS\SquareTerminal\Services\SquareOAuth::OPTION;
+	$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array( 'environment' => 'production', 'production_access_token' => 'manual', 'sandbox_access_token' => 'manual-sandbox' );
+	$GLOBALS['sqtwc_options'][ $option ] = array( 'access_token' => '', 'refresh_token' => '', 'environment' => 'production', 'reconnect_required' => true );
+	Settings::reset_cache_for_tests();
+
+	// A lapsed connection may belong to another Square account than the saved manual token.
+	self::assertSame( '', Settings::get_access_token_for( 'production' ) );
+	self::assertSame( 'manual-sandbox', Settings::get_access_token_for( 'sandbox' ) );
+
+	unset( $GLOBALS['sqtwc_options'][ $option ] );
+	self::assertSame( 'manual', Settings::get_access_token_for( 'production' ) );
+ }
 }

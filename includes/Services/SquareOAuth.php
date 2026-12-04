@@ -61,6 +61,9 @@ final class SquareOAuth {
 	/** Refresh this many seconds before the access token expires. */
 	private const REFRESH_MARGIN = 604800;
 
+	/** After a failed renewal, requests wait 15 minutes before trying again, so an outage does not slow every till request. */
+	private const RENEW_BACKOFF_TRANSIENT = 'sqtwc_oauth_renew_backoff';
+
 	/**
 	 * Square SDK client factory.
 	 *
@@ -139,6 +142,17 @@ final class SquareOAuth {
 		$connection = get_option( self::OPTION, array() );
 
 		return is_array( $connection ) ? $connection : array();
+	}
+
+	/**
+	 * Whether Square ended the connection for this environment and it awaits Reconnect or Disconnect.
+	 *
+	 * @param string $environment Square environment.
+	 */
+	public static function reconnect_required( string $environment ): bool {
+		$connection = self::connection();
+
+		return ! empty( $connection['reconnect_required'] ) && ( $connection['environment'] ?? '' ) === $environment;
 	}
 
 	/**
@@ -273,7 +287,7 @@ final class SquareOAuth {
 		}
 
 		$environment = (string) ( $connection['environment'] ?? 'production' );
-		$client      = $this->clients->create( '', $environment );
+		$client      = $this->clients->create( '', $environment, array( 'maxRetries' => 0 ) );
 
 		// The stored credentials stay untouched until Square answers: a timeout,
 		// a network failure or a 5xx/408/429 leaves the refresh token unspent.
@@ -315,6 +329,9 @@ final class SquareOAuth {
 		if ( ! self::needs_refresh() ) {
 			return;
 		}
+		if ( get_transient( self::RENEW_BACKOFF_TRANSIENT ) ) {
+			return;
+		}
 
 		try {
 			$transition = $this->connection_transition;
@@ -331,6 +348,7 @@ final class SquareOAuth {
 			);
 		} catch ( Throwable $exception ) {
 			Logger::error( 'Square OAuth renewal failed', array( 'detail' => $exception->getMessage() ) );
+			set_transient( self::RENEW_BACKOFF_TRANSIENT, 1, 15 * MINUTE_IN_SECONDS );
 		}
 	}
 
