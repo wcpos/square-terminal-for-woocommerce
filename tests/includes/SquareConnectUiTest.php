@@ -89,6 +89,7 @@ final class SquareConnectUiTest extends TestCase {
 			'access_token'  => 'EAAA-super-secret',
 			'refresh_token' => 'refresh-super-secret',
 			'environment'   => 'production',
+			'expires_at'    => time() + ( 30 * DAY_IN_SECONDS ),
 			'merchant_id'   => 'MERCHANT123',
 		);
 
