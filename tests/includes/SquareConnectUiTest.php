@@ -185,6 +185,56 @@ final class SquareConnectUiTest extends TestCase {
 		// a bare "Connect to Square" and give no clue why the connection ended.
 		self::assertStringContainsString( 'Reconnect to Square required', $html );
 		self::assertStringContainsString( 'could not be renewed', $html );
+		self::assertStringContainsString( 'action=sqtwc_square_disconnect', $html );
+	}
+
+	public function test_an_expired_connection_puts_a_persistent_notice_in_front_of_managers(): void {
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'       => '',
+			'refresh_token'      => '',
+			'environment'        => 'production',
+			'reconnect_required' => true,
+		);
+		$GLOBALS['sqtwc_current_user_can'] = true;
+		$GLOBALS['sqtwc_caps_checked']     = array();
+
+		ob_start();
+		( new Plugin() )->render_square_notice();
+		$html = (string) ob_get_clean();
+
+		self::assertContains( 'manage_woocommerce', $GLOBALS['sqtwc_caps_checked'] );
+		self::assertSame( 'manage_woocommerce', $GLOBALS['sqtwc_caps_checked'][0] );
+		// Outside the gateway settings row nothing else tells a manager the till has stopped.
+		self::assertStringContainsString( 'Square connection has expired. Reconnect to take Terminal payments.', $html );
+		self::assertStringContainsString( 'action=sqtwc_square_connect', $html );
+		self::assertStringContainsString( 'action=sqtwc_square_disconnect', $html );
+		self::assertStringNotContainsString( 'is-dismissible', $html );
+
+		$GLOBALS['sqtwc_current_user_can'] = false;
+		ob_start();
+		( new Plugin() )->render_square_notice();
+		self::assertStringNotContainsString( 'Square connection has expired', (string) ob_get_clean() );
+	}
+
+	public function test_the_till_says_the_connection_expired(): void {
+		$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array( 'environment' => 'production' );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ]        = array(
+			'access_token'       => '',
+			'refresh_token'      => '',
+			'environment'        => 'production',
+			'reconnect_required' => true,
+		);
+		$GLOBALS['wp']                 = (object) array( 'query_vars' => array( 'order-pay' => 99 ) );
+		$GLOBALS['sqtwc_orders'][99]   = new \SQTWC_Test_Order( 99 );
+		Settings::reset_cache_for_tests();
+
+		ob_start();
+		$this->gateway()->payment_fields();
+		$html = (string) ob_get_clean();
+		unset( $GLOBALS['wp'] );
+
+		self::assertStringContainsString( 'The Square connection has expired', $html );
+		self::assertStringNotContainsString( 'id="sqtwc-payment"', $html );
 	}
 
 	public function test_there_is_no_enable_checkbox_because_the_gateway_is_pos_only(): void {
