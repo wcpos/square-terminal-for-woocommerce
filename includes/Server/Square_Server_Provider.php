@@ -15,6 +15,7 @@ use WCPOS\WooCommercePOS\SquareTerminal\Services\OrderMeta;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareClientFactory;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareDeviceAdapter;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareErrorMapper;
+use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareOAuth;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareTerminalAdapter;
 use WCPOS\WooCommercePOS\SquareTerminal\Settings;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Exceptions\SquareApiException;
@@ -99,6 +100,9 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 	 * {@inheritDoc}
 	 */
 	public function list_readers() {
+		if ( SquareOAuth::reconnect_required( Settings::get_environment() ) ) {
+			return self::expired( 409 ); // Sandbox too: its test devices need no token, but a checkout on them would fail.
+		}
 		if ( 'sandbox' === Settings::get_environment() ) {
 			// Square's sandbox has no paired devices; it takes these test device ids instead.
 			return array_map(
@@ -177,6 +181,9 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 		$options     = $snapshot[ $row['id'] ];
 		$environment = (string) ( $options['environment'] ?? Settings::get_environment() );
 		unset( $options['environment'] ); // Not Square's: the replayed body stays byte-identical.
+		if ( SquareOAuth::reconnect_required( $environment ) ) {
+			return self::expired( 409 );
+		}
 		try {
 			$checkout = $this->terminal( $environment )->create_checkout(
 				$options + array(
@@ -237,6 +244,9 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 	 */
 	public function fetch( string $ref ) {
 		list( $environment, $checkout_id ) = self::parse_ref( $ref );
+		if ( SquareOAuth::reconnect_required( $environment ) ) {
+			return self::expired( 502, true ); // Nothing observed: the leg stays pending until Reconnect.
+		}
 		try {
 			$terminal = $this->terminal( $environment );
 
@@ -273,6 +283,9 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 	 */
 	public function cancel( string $ref ) {
 		list( $environment, $checkout_id ) = self::parse_ref( $ref );
+		if ( SquareOAuth::reconnect_required( $environment ) ) {
+			return self::expired( 502 );
+		}
 		try {
 			$terminal = $this->terminal( $environment );
 			try {
@@ -309,6 +322,9 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 		}
 		$action = (string) ( $row['provider_refs']['action'] ?? '' );
 		list( $environment ) = '' !== $action ? self::parse_ref( $action ) : array( Settings::get_environment(), '' );
+		if ( SquareOAuth::reconnect_required( $environment ) ) {
+			return self::expired( 409 ); // No POST was sent, so no money moved.
+		}
 		try {
 			// Square refunds a payment, not a checkout: the transaction id Free kept (a historical
 			// webview row has only that), else the captured payment of the leg's checkout.
@@ -762,6 +778,21 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 				'detail'        => self::detail( $e ),
 			)
 		);
+	}
+
+	/**
+	 * Square ended the connection for the environment: no request goes out until Reconnect.
+	 *
+	 * @param int  $status        HTTP status for the caller.
+	 * @param bool $indeterminate Whether the leg's outcome is still unknown.
+	 */
+	private static function expired( int $status, bool $indeterminate = false ): \WP_Error {
+		$data = array( 'status' => $status );
+		if ( $indeterminate ) {
+			$data['indeterminate'] = true;
+		}
+
+		return new \WP_Error( 'sqtwc_reconnect_required', SquareOAuth::expired_message(), $data );
 	}
 
 	/**

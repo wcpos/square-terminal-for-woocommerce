@@ -196,11 +196,14 @@ final class SquareConnectUiTest extends TestCase {
 			'reconnect_required' => true,
 		);
 		$GLOBALS['sqtwc_current_user_can'] = true;
+		$GLOBALS['sqtwc_caps_checked']     = array();
 
 		ob_start();
 		( new Plugin() )->render_square_notice();
 		$html = (string) ob_get_clean();
 
+		self::assertContains( 'manage_woocommerce', $GLOBALS['sqtwc_caps_checked'] );
+		self::assertSame( 'manage_woocommerce', $GLOBALS['sqtwc_caps_checked'][0] );
 		// Outside the gateway settings row nothing else tells a manager the till has stopped.
 		self::assertStringContainsString( 'Square connection has expired. Reconnect to take Terminal payments.', $html );
 		self::assertStringContainsString( 'action=sqtwc_square_connect', $html );

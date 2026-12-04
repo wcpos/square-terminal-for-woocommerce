@@ -156,6 +156,10 @@ final class Plugin {
 			$this->send_ajax_response( $this->admin_error_response( 400, __( 'Square location is required.', 'square-terminal-for-woocommerce' ) ) );
 			return;
 		}
+		if ( SquareOAuth::reconnect_required( $credentials['environment'] ) ) {
+			$this->send_ajax_response( $this->admin_error_response( 409, __( 'Square connection has expired. Reconnect to take Terminal payments.', 'square-terminal-for-woocommerce' ) ) );
+			return;
+		}
 
 		$name = sanitize_text_field( $request['name'] ?? '' );
 
@@ -450,6 +454,10 @@ final class Plugin {
 			$this->send_ajax_response( $this->admin_error_response( 400, __( 'Square location is required.', 'square-terminal-for-woocommerce' ) ) );
 			return;
 		}
+		if ( SquareOAuth::reconnect_required( $credentials['environment'] ) ) {
+			$this->send_ajax_response( $this->admin_error_response( 409, __( 'Square connection has expired. Reconnect to take Terminal payments.', 'square-terminal-for-woocommerce' ) ) );
+			return;
+		}
 
 		try {
 			$adapter = $this->create_device_adapter( $credentials['access_token'], $credentials['environment'] );
@@ -510,6 +518,10 @@ final class Plugin {
 		$credentials = $this->resolve_admin_credentials( $request );
 		if ( '' === $credentials['location_id'] ) {
 			$this->send_ajax_response( $this->admin_error_response( 400, __( 'Square location is required.', 'square-terminal-for-woocommerce' ) ) );
+			return;
+		}
+		if ( SquareOAuth::reconnect_required( $credentials['environment'] ) ) {
+			$this->send_ajax_response( $this->admin_error_response( 409, __( 'Square connection has expired. Reconnect to take Terminal payments.', 'square-terminal-for-woocommerce' ) ) );
 			return;
 		}
 
@@ -703,6 +715,9 @@ final class Plugin {
 			if ( '' === $access_token ) {
 				$access_token = (string) Settings::get( $environment . '_access_token', '' );
 			}
+		}
+		if ( SquareOAuth::reconnect_required( $environment ) ) {
+			$access_token = ''; // Only Disconnect hands an expired connection over to a manual token.
 		}
 
 		return array(

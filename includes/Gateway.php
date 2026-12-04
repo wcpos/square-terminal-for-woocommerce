@@ -725,7 +725,7 @@ class Gateway extends \WC_Payment_Gateway {
 		}
 
 		if ( SquareOAuth::reconnect_required( Settings::get_environment() ) ) {
-			echo '<p class="sqtwc-payment__help">' . esc_html__( 'The Square connection has expired, so Terminal payments cannot be taken. Ask a store manager to reconnect Square.', 'square-terminal-for-woocommerce' ) . '</p>';
+			echo '<p class="sqtwc-payment__help">' . esc_html( SquareOAuth::expired_message() ) . '</p>';
 			return;
 		}
 

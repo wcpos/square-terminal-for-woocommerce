@@ -156,6 +156,13 @@ final class SquareOAuth {
 	}
 
 	/**
+	 * What the till says while the connection awaits Reconnect.
+	 */
+	public static function expired_message(): string {
+		return __( 'The Square connection has expired, so Terminal payments cannot be taken. Ask a store manager to reconnect Square.', 'square-terminal-for-woocommerce' );
+	}
+
+	/**
 	 * Whether the stored access token is due for rotation.
 	 */
 	public static function needs_refresh(): bool {
