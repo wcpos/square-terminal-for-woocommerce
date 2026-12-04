@@ -286,19 +286,26 @@ final class SquareConnectUiTest extends TestCase {
 		);
 	}
 
-	public function test_an_unrecognised_collection_method_leaves_the_saved_one_alone(): void {
+	public function test_an_unrecognised_collection_method_is_never_carried_to_square(): void {
 		$GLOBALS['sqtwc_current_user_can']                      = true;
 		$GLOBALS['sqtwc_nonce_valid']                           = true;
 		$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array( 'collection_method' => 'pos_app' );
+		$GLOBALS['sqtwc_remote_post_response']                  = array(
+			'body' => wp_json_encode( array( 'authorize_url' => 'https://square.test/connect', 'state' => 'state-one' ) ),
+		);
 		$_GET['collection_method']                              = 'both-please';
 		Settings::reset_cache_for_tests();
 
-		$this->capture_redirect( static fn() => ( new Plugin() )->handle_square_connect() );
+		$location = $this->capture_redirect( static fn() => ( new Plugin() )->handle_square_connect() );
 
+		self::assertSame( 'https://square.test/connect', $location );
 		self::assertSame( 'pos_app', Settings::get_collection_method() );
+		// SquareOAuth::PENDING_TRANSIENT is private, so its literal value is used here.
+		$pending = $GLOBALS['sqtwc_transients'][ 'sqtwc_oauth_pending_' . hash( 'sha256', 'state-one' ) ]['value'] ?? null;
+		self::assertSame( '', $pending['collection_method'] ?? null );
 	}
 
-	public function test_an_unrecognised_environment_leaves_the_saved_one_alone(): void {
+	public function test_an_unrecognised_environment_is_never_sent_to_square(): void {
 		$GLOBALS['sqtwc_current_user_can']                      = true;
 		$GLOBALS['sqtwc_nonce_valid']                           = true;
 		$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array( 'environment' => 'sandbox' );
@@ -308,6 +315,8 @@ final class SquareConnectUiTest extends TestCase {
 		$this->capture_redirect( static fn() => ( new Plugin() )->handle_square_connect() );
 
 		self::assertSame( 'sandbox', Settings::get_environment() );
+		$posted = json_decode( (string) ( $GLOBALS['sqtwc_remote_posts'][0]['args']['body'] ?? '{}' ), true );
+		self::assertSame( 'sandbox', $posted['environment'] ?? null );
 	}
 
 	public function test_the_connect_button_names_the_environment_it_will_use(): void {
