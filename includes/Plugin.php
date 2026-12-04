@@ -217,37 +217,23 @@ final class Plugin {
 	public function handle_square_connect(): void {
 		$this->guard_admin_redirect( 'sqtwc_square_connect' );
 
-		// The settings screen asks for an environment immediately above Connect,
-		// but the button is a link, so an unsaved dropdown change would otherwise
-		// be ignored and a merchant choosing Production would silently authorize
-		// the sandbox application. The selected value is carried on the link and
-		// persisted here, so the stored environment and the connection agree.
+		// Connect is a link, so the environment and device chosen on screen (even
+		// unsaved) are carried on it. The choice travels with the authorization
+		// and is saved only once Square has connected, so a failed or declined
+		// Connect leaves the store's environment and device as they were.
 		$environment = $this->requested_environment();
-		if ( '' !== $environment && Settings::get_environment() !== $environment ) {
-			$settings                = (array) get_option( 'woocommerce_sqtwc_settings', array() );
-			$settings['environment'] = $environment;
-			update_option( 'woocommerce_sqtwc_settings', $settings );
-			Settings::reset_cache();
+		if ( '' === $environment ) {
+			$environment = Settings::get_environment();
 		}
-
-		// Same reasoning for the device chooser: a merchant who picks Square
-		// Reader and immediately follows the checklist to Connect would lose
-		// the unsaved radio choice across the OAuth round-trip.
 		$collection_method = $this->requested_collection_method();
-		if ( '' !== $collection_method && Settings::get_collection_method() !== $collection_method ) {
-			$settings                      = (array) get_option( 'woocommerce_sqtwc_settings', array() );
-			$settings['collection_method'] = $collection_method;
-			update_option( 'woocommerce_sqtwc_settings', $settings );
-			Settings::reset_cache();
-		}
 
-		if ( '' === SquareOAuth::client_id() ) {
+		if ( '' === SquareOAuth::client_id( $environment ) ) {
 			$this->redirect_to_settings( 'sqtwc_connect_failed' );
 			return;
 		}
 
 		try {
-			$url = ( new SquareOAuth() )->begin( self::square_callback_url(), Settings::get_environment() );
+			$url = ( new SquareOAuth() )->begin( self::square_callback_url(), $environment, $collection_method );
 		} catch ( Throwable $exception ) {
 			$this->redirect_to_settings( 'sqtwc_connect_failed' );
 			return;
@@ -274,14 +260,36 @@ final class Plugin {
 		}
 
 		try {
-			( new SquareOAuth() )->complete( $code, $state );
+			$choices = ( new SquareOAuth() )->complete( $code, $state );
 		} catch ( Throwable $exception ) {
 			Logger::error( 'Square OAuth exchange failed', array( 'detail' => $exception->getMessage() ) );
 			$this->redirect_to_settings( 'sqtwc_connect_failed' );
 			return;
 		}
 
+		$this->save_connect_choices( $choices['environment'], $choices['collection_method'] );
 		$this->redirect_to_settings( 'sqtwc_connected' );
+	}
+
+	/**
+	 * Save the environment and device chosen for a Connect that has succeeded.
+	 *
+	 * @param string $environment       Square environment the connection was made in.
+	 * @param string $collection_method Device chosen on screen; empty keeps the saved one.
+	 */
+	private function save_connect_choices( string $environment, string $collection_method ): void {
+		$settings = (array) get_option( 'woocommerce_sqtwc_settings', array() );
+		$updated  = $settings;
+
+		$updated['environment'] = $environment;
+		if ( '' !== $collection_method ) {
+			$updated['collection_method'] = $collection_method;
+		}
+
+		if ( $updated !== $settings ) {
+			update_option( 'woocommerce_sqtwc_settings', $updated );
+		}
+		Settings::reset_cache();
 	}
 
 	/**

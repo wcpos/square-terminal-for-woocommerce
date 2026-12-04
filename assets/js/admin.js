@@ -159,7 +159,8 @@
 	 *
 	 * Connect is a link, so an unsaved dropdown change would otherwise be
 	 * ignored and someone selecting Production would authorize the sandbox
-	 * application. The server validates and persists whatever arrives here.
+	 * application. The server validates what arrives here, carries it through
+	 * the authorization and saves it once Square has connected.
 	 */
 	function trackEnvironment() {
 		var select = document.getElementById('woocommerce_sqtwc_environment');
@@ -180,8 +181,8 @@
 
 		function sync() {
 			// Connect is a link, not a submit: unsaved form state would be lost
-			// across the OAuth round-trip, so the link carries it and the
-			// connect handler persists it (environment and device choice alike).
+			// across the OAuth round-trip, so the Connect link carries it and it
+			// is saved once Square has connected (environment and device alike).
 			link.setAttribute('href', base + '&environment=' + encodeURIComponent(select.value) + '&collection_method=' + encodeURIComponent(selectedMode()));
 
 			// The label has to move with the link. Updating only the URL would
