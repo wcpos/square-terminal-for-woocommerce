@@ -17,6 +17,7 @@ final class SquareConnectUiTest extends TestCase {
 		$GLOBALS['sqtwc_current_user_can'] = false;
 		$GLOBALS['sqtwc_nonce_valid']      = false;
 		$GLOBALS['sqtwc_filter_overrides'] = array();
+		unset( $GLOBALS['sqtwc_filter_overrides']['sqtwc_square_http_client'], $GLOBALS['sqtwc_remote_post_response'] );
 		$_GET                              = array();
 		Gateway::reset_device_memo();
 		WooCommerceSquareHints::reset_cache_for_tests();
@@ -192,35 +193,97 @@ final class SquareConnectUiTest extends TestCase {
 		self::assertArrayNotHasKey( 'enabled', $this->gateway()->form_fields );
 	}
 
-	public function test_connecting_honours_the_environment_chosen_on_screen(): void {
+	public function test_a_failed_connect_leaves_the_saved_environment_and_device_alone(): void {
 		$GLOBALS['sqtwc_current_user_can']                      = true;
 		$GLOBALS['sqtwc_nonce_valid']                           = true;
-		$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array( 'environment' => 'sandbox' );
-		$_GET['environment']                                    = 'production';
-		Settings::reset_cache_for_tests();
-
-		$this->capture_redirect( static fn() => ( new Plugin() )->handle_square_connect() );
-
-		// Connect is a link, so an unsaved dropdown change was previously ignored
-		// and someone selecting Production silently authorized the sandbox app.
-		self::assertSame( 'production', Settings::get_environment() );
-		$posted = json_decode( (string) ( $GLOBALS['sqtwc_remote_posts'][0]['args']['body'] ?? '{}' ), true );
-		self::assertSame( 'production', $posted['environment'] ?? null );
-	}
-
-	public function test_connecting_honours_the_device_chosen_on_screen(): void {
-		$GLOBALS['sqtwc_current_user_can']                      = true;
-		$GLOBALS['sqtwc_nonce_valid']                           = true;
-		$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array( 'environment' => 'production' );
+		$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array(
+			'environment'       => 'sandbox',
+			'collection_method' => 'terminal',
+		);
 		$_GET['environment']                                    = 'production';
 		$_GET['collection_method']                              = 'pos_app';
 		Settings::reset_cache_for_tests();
 
-		$this->capture_redirect( static fn() => ( new Plugin() )->handle_square_connect() );
+		$location = $this->capture_redirect( static fn() => ( new Plugin() )->handle_square_connect() );
 
-		// The Reader checklist points at Connect before the form is saved; the
-		// link carries the unsaved radio choice so OAuth doesn't discard it.
+		// The relay gave no authorization URL, so the Connect failed: the store
+		// must stay in the environment and on the device it was already using.
+		self::assertStringContainsString( 'sqtwc_connect_failed', $location );
+		self::assertSame( 'sandbox', Settings::get_environment() );
+		self::assertSame( 'terminal', Settings::get_collection_method() );
+		$posted = json_decode( (string) ( $GLOBALS['sqtwc_remote_posts'][0]['args']['body'] ?? '{}' ), true );
+		self::assertSame( 'production', $posted['environment'] ?? null );
+	}
+
+	public function test_a_completed_connect_saves_the_environment_and_device_chosen_on_screen(): void {
+		$this->begin_connect_with_square_answering(
+			new \GuzzleHttp\Psr7\Response(
+				200,
+				array( 'Content-Type' => 'application/json' ),
+				'{"access_token":"access-token","token_type":"bearer","expires_at":"2030-01-02T03:04:05Z","merchant_id":"merchant","refresh_token":"refresh-token"}'
+			)
+		);
+
+		$location = $this->capture_redirect( static fn() => ( new Plugin() )->handle_square_callback() );
+
+		self::assertStringContainsString( 'sqtwc_connected', $location );
+		self::assertSame( 'production', SquareOAuth::connection()['environment'] ?? null );
+		Settings::reset_cache_for_tests();
+		self::assertSame( 'production', Settings::get_environment() );
 		self::assertSame( 'pos_app', Settings::get_collection_method() );
+	}
+
+	public function test_a_refused_token_exchange_leaves_the_saved_environment_alone(): void {
+		$this->begin_connect_with_square_answering(
+			new \GuzzleHttp\Psr7\Response(
+				401,
+				array( 'Content-Type' => 'application/json' ),
+				'{"errors":[{"category":"AUTHENTICATION_ERROR","code":"UNAUTHORIZED","detail":"refused"}]}'
+			)
+		);
+
+		$location = $this->capture_redirect( static fn() => ( new Plugin() )->handle_square_callback() );
+
+		self::assertStringContainsString( 'sqtwc_connect_failed', $location );
+		Settings::reset_cache_for_tests();
+		self::assertSame( 'sandbox', Settings::get_environment() );
+		self::assertSame( 'terminal', Settings::get_collection_method() );
+	}
+
+	/**
+	 * Start a Connect that asks for production and Square Reader from a store
+	 * saved on sandbox and Terminal, then point $_GET at Square's callback.
+	 *
+	 * @param \GuzzleHttp\Psr7\Response $token_response Square's answer to ObtainToken.
+	 */
+	private function begin_connect_with_square_answering( \GuzzleHttp\Psr7\Response $token_response ): void {
+		$GLOBALS['sqtwc_current_user_can']                      = true;
+		$GLOBALS['sqtwc_nonce_valid']                           = true;
+		$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array(
+			'environment'       => 'sandbox',
+			'collection_method' => 'terminal',
+		);
+		$GLOBALS['sqtwc_remote_post_response']                  = array(
+			'body' => wp_json_encode( array( 'authorize_url' => 'https://square.test/connect', 'state' => 'state-one' ) ),
+		);
+		$square          = new QueueTransport();
+		$square->queue[] = $token_response;
+		$GLOBALS['sqtwc_filter_overrides']['sqtwc_square_http_client'] = $square;
+		$_GET['environment']                                           = 'production';
+		$_GET['collection_method']                                     = 'pos_app';
+		Settings::reset_cache_for_tests();
+
+		$location = $this->capture_redirect( static fn() => ( new Plugin() )->handle_square_connect() );
+
+		// Nothing is saved until Square has connected.
+		self::assertSame( 'https://square.test/connect', $location );
+		self::assertSame( 'sandbox', Settings::get_environment() );
+		self::assertSame( 'terminal', Settings::get_collection_method() );
+
+		$_GET = array(
+			'code'  => 'auth-code',
+			'state' => 'state-one',
+		);
 	}
 
 	public function test_an_unrecognised_collection_method_leaves_the_saved_one_alone(): void {
