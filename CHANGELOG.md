@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented in this file. Release notes for each version live in `docs/releases/`.
 
+## [1.0.3] - 2026-12-05
+
+A fix release for 1.0.2, for WCPOS 2.0. It keeps a Square connection working by renewing it, says plainly when it has expired, and stops a failed Connect from changing the store's settings.
+
+### Fixed
+
+- The Square access token made by Connect with Square was never renewed, so Terminal payments stopped about 30 days after connecting. The plugin now renews it in the week before it expires, before a request uses it, and once a day from WP-Cron as a backstop. A timeout or a Square server error keeps the working connection and tries again later; only a definite refusal from Square ends it.
+- A Connect with Square that failed or was abandoned still switched the store between Sandbox and Production, and changed the Terminal device setting. Both are now saved only after Square has connected.
+
+### Added
+
+- When Square refuses to renew the connection, users who can manage WooCommerce see a notice on every WP Admin screen: "Square connection has expired. Reconnect to take Terminal payments.", with Reconnect and Disconnect buttons. It stays until the store reconnects or disconnects. A WARNING line goes to the plugin log.
+- While the connection is expired, the till says "The Square connection has expired, so Terminal payments cannot be taken. Ask a store manager to reconnect Square." Nothing is sent to Square: no reader list, checkout, cancel or refund. A checkout already on a Terminal stays pending, not failed.
+- A Disconnect button next to Reconnect in the plugin settings.
+
+### Changed
+
+- An expired connection no longer falls back to a manually entered access token. Only Disconnect hands over to a manual token.
+
+### Upgrade
+
+Stores that connected with Connect with Square before about 5 September 2026 hold a connection Square will no longer renew. After updating, they see the expired notice and must click Reconnect once.
+
 ## [1.0.2] - 2026-12-02
 
 A fix release for 1.0.1, for WCPOS 2.0. It makes a Terminal that is paired but not connected to Square visible before and after a refused payment.
