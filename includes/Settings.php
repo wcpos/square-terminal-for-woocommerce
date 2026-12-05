@@ -112,6 +112,11 @@ final class Settings {
 			}
 		}
 
+		// An expired connection must not fall back to a saved manual token (perhaps another account); only Disconnect hands over.
+		if ( SquareOAuth::reconnect_required( $environment ) ) {
+			return '';
+		}
+
 		if ( 'production' === $environment ) {
 			return (string) self::get( 'production_access_token', '' );
 		}

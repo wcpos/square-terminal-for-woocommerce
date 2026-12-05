@@ -19,10 +19,12 @@ final class OAuthTestClientFactory {
 	public static $after_obtain_token = null;
 	public static array $requests = array();
 	public static array $environments = array();
+	public static array $options = array();
 
-	public function create( ?string $access_token = null, ?string $environment = null ): object {
+	public function create( ?string $access_token = null, ?string $environment = null, array $options = array() ): object {
 		unset( $access_token );
 		self::$environments[] = $environment;
+		self::$options[]      = $options;
 
 		return (object) array( 'oAuth' => new OAuthTestApi() );
 	}
@@ -384,6 +386,26 @@ final class SquareOAuthTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	public function test_the_renewal_call_turns_sdk_retries_off(): void {
+		// The refresh token is single-use: an SDK retry of a lost answer would spend it twice.
+		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'  => 'old-access',
+			'refresh_token' => 'single-use-refresh',
+			'environment'   => 'production',
+			'expires_at'    => time() + ( 3 * DAY_IN_SECONDS ),
+		);
+		Settings::reset_cache_for_tests();
+		OAuthTestClientFactory::$response = $this->tokenResponse(
+			array( 'accessToken' => 'rotated-access', 'refreshToken' => 'rotated-refresh' )
+		);
+		self::assertSame( 'rotated-access', Settings::get_access_token_for( 'production' ) );
+		self::assertCount( 1, OAuthTestClientFactory::$requests );
+		self::assertContains( 0, array_column( OAuthTestClientFactory::$options, 'maxRetries' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_a_fresh_access_token_is_returned_without_contacting_square(): void {
 		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
 		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
@@ -411,6 +433,28 @@ final class SquareOAuthTest extends TestCase {
 		self::assertSame( 'old-access', Settings::get_access_token_for( 'production' ) );
 		$errors = array_filter( $GLOBALS['sqtwc_logs'], static fn( $entry ) => 'error' === $entry[0] );
 		self::assertContains( 'Square OAuth renewal failed', array_column( $errors, 1 ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_a_failed_renewal_waits_before_trying_again(): void {
+		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'  => 'old-access',
+			'refresh_token' => 'single-use-refresh',
+			'environment'   => 'production',
+		);
+		Settings::reset_cache_for_tests();
+		OAuthTestClientFactory::$exception = new SquareException( 'timeout' );
+
+		// While Square's OAuth endpoint is down, every token read must not wait on it again.
+		self::assertSame( 'old-access', Settings::get_access_token_for( 'production' ) );
+		self::assertSame( 'old-access', Settings::get_access_token_for( 'production' ) );
+		self::assertCount( 1, OAuthTestClientFactory::$requests );
+
+		unset( $GLOBALS['sqtwc_transients']['sqtwc_oauth_renew_backoff'] );
+		self::assertSame( 'old-access', Settings::get_access_token_for( 'production' ) );
+		self::assertCount( 2, OAuthTestClientFactory::$requests );
 	}
 
 	#[RunInSeparateProcess]

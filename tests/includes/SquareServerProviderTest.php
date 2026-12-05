@@ -11,6 +11,7 @@ use WCPOS\WooCommercePOS\SquareTerminal\Gateway;
 use WCPOS\WooCommercePOS\SquareTerminal\ReaderRefusalNotice;
 use WCPOS\WooCommercePOS\SquareTerminal\Server\Refund_Reask;
 use WCPOS\WooCommercePOS\SquareTerminal\Server\Square_Server_Provider;
+use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareOAuth;
 use WCPOS\WooCommercePOS\SquareTerminal\Settings;
 use WCPOS\WooCommercePOS\SquareTerminal\WebhookHandler;
 
@@ -896,5 +897,59 @@ final class SquareServerProviderTest extends TestCase {
 			return in_array( 99, $GLOBALS['sqtwc_cleaned_post_caches'], true ) ? $fresh : $stale;
 		};
 		$this->assert_created();
+	}
+
+	/** Square ended the connection in one environment; it awaits Reconnect or Disconnect. */
+	private function expire( string $environment ): void {
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array( 'access_token' => '', 'refresh_token' => '', 'environment' => $environment, 'reconnect_required' => true );
+		Settings::reset_cache_for_tests();
+	}
+
+	private function assert_expired( $result, int $status ): void {
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( 'sqtwc_reconnect_required', $result->get_error_code() );
+		$this->assertSame( $status, $result->get_error_data()['status'] );
+		$this->assertStringContainsString( 'has expired', $result->get_error_message() );
+		$this->assertCount( 0, $this->square->requests, 'No request goes to Square on an expired connection' );
+	}
+
+	public function test_an_expired_connection_lists_no_readers_and_says_so(): void {
+		// Sandbox's fixed test devices need no token, but a checkout on them would fail.
+		$this->expire( 'sandbox' );
+		$this->assert_expired( $this->adapter()->list_readers(), 409 );
+	}
+
+	public function test_an_expired_connection_starts_no_checkout(): void {
+		$this->expire( 'sandbox' );
+		$this->assert_expired( $this->adapter()->create_reader_action( $this->row(), 'DEV1' ), 409 );
+	}
+
+	public function test_an_expired_connection_keeps_a_live_checkout_pending(): void {
+		$this->expire( 'sandbox' );
+		$result = $this->adapter()->fetch( 'sandbox:TC1' );
+		$this->assert_expired( $result, 502 );
+		$this->assertTrue( $result->get_error_data()['indeterminate'] );
+	}
+
+	public function test_an_expired_connection_cancels_nothing(): void {
+		$this->expire( 'sandbox' );
+		$this->assert_expired( $this->adapter()->cancel( 'sandbox:TC1' ), 502 );
+	}
+
+	public function test_an_expired_connection_sends_no_refund(): void {
+		$refund = $this->refund_record();
+		$this->expire( 'sandbox' );
+		$this->assert_expired( $this->adapter()->refund( $this->row(), 501, '5.00' ), 409 );
+		$this->assertEmpty( $refund->get_meta( Refund_Reask::META_ATTEMPT ), 'No key is saved for a POST that was never sent' );
+		$this->assertSame( array(), $GLOBALS['sqtwc_single_events'] );
+	}
+
+	public function test_an_expired_connection_in_one_environment_leaves_the_other_alone(): void {
+		$this->expire( 'production' );
+		$this->square->queue[] = self::checkout( 'IN_PROGRESS' );
+		$result = $this->adapter()->fetch( 'sandbox:TC1' );
+		$this->assertNotInstanceOf( \WP_Error::class, $result );
+		$this->assertCount( 1, $this->square->requests );
+		$this->assertSame( 'Bearer sb-token', $this->square->requests[0]->getHeaderLine( 'Authorization' ) );
 	}
 }

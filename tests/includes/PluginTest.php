@@ -34,6 +34,7 @@ final class AdminDeviceAdapter {
 	public ?\Throwable $exception = null;
 	public array $code_names = array();
 	public int $name_lists = 0;
+	public int $paired_lists = 0;
 	public ?\Throwable $names_exception = null;
 
 	/** Record the lookup and return the configured names or error. */
@@ -48,6 +49,7 @@ final class AdminDeviceAdapter {
 
 	/** Return the two paired codes at the requested location. */
 	public function list_paired_devices( string $location_id ): array {
+		++$this->paired_lists;
 		return array(
 			array( 'id' => 'DEV_FRONT', 'label' => 'Front counter', 'code_id' => 'DC1' ),
 			array( 'id' => 'DEV_BACK', 'label' => 'Back counter', 'code_id' => 'DC2' ),
@@ -484,5 +486,40 @@ final class PluginTest extends TestCase {
 		$plugin->ajax_validate_settings();
 		self::assertSame( 502, $GLOBALS['sqtwc_last_json_response'][1] );
 		self::assertStringNotContainsString( 'secret provider detail', wp_json_encode( $GLOBALS['sqtwc_last_json_response'][0] ) );
+	}
+
+	/** Only Disconnect hands an expired connection over to a manual token, which may be another account's. */
+	public function test_admin_tools_refuse_an_expired_connection_instead_of_a_manual_token(): void {
+		$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array(
+			'environment'             => 'production',
+			'production_access_token' => 'manual',
+			'location_id'             => 'LOC',
+		);
+		$GLOBALS['sqtwc_options'][ \WCPOS\WooCommercePOS\SquareTerminal\Services\SquareOAuth::OPTION ] = array(
+			'access_token'       => '',
+			'refresh_token'      => '',
+			'environment'        => 'production',
+			'reconnect_required' => true,
+		);
+		Settings::reset_cache_for_tests();
+		$adapter = new AdminDeviceAdapter();
+		$plugin  = new Plugin( null, null, null, null, $adapter );
+
+		foreach ( array( 'ajax_validate_settings', 'ajax_list_devices', 'ajax_create_device_code' ) as $handler ) {
+			$_POST = array(
+				'_wpnonce'     => 'valid',
+				'location_id'  => 'LOC',
+				'access_token' => 'posted',
+			);
+			unset( $GLOBALS['sqtwc_last_json_response'] );
+			$plugin->{$handler}();
+
+			self::assertSame( 409, $GLOBALS['sqtwc_last_json_response'][1] ?? null, $handler );
+			self::assertSame( 'Square connection has expired. Reconnect to take Terminal payments.', $GLOBALS['sqtwc_last_json_response'][0]['cashier_message'] ?? null, $handler );
+		}
+		self::assertSame( 0, $adapter->validations );
+		self::assertSame( 0, $adapter->paired_lists );
+		self::assertSame( 0, $adapter->name_lists );
+		self::assertSame( 0, $adapter->creates );
 	}
 }

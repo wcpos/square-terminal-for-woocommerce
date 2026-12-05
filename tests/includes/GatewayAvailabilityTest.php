@@ -3,6 +3,7 @@ namespace WCPOS\WooCommercePOS\SquareTerminal\Tests\Includes;
 
 use PHPUnit\Framework\TestCase;
 use WCPOS\WooCommercePOS\SquareTerminal\Gateway;
+use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareOAuth;
 use WCPOS\WooCommercePOS\SquareTerminal\Settings;
 
 /** The gateway is POS-only: never the shop's checkout, the order-pay page only for POS staff. */
@@ -15,7 +16,7 @@ final class GatewayAvailabilityTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		unset( $GLOBALS['sqtwc_pos_request'], $GLOBALS['sqtwc_is_checkout_pay_page'], $GLOBALS['sqtwc_current_user_can'], $GLOBALS['sqtwc_pos_settings'] );
+		unset( $GLOBALS['sqtwc_pos_request'], $GLOBALS['sqtwc_is_checkout_pay_page'], $GLOBALS['sqtwc_current_user_can'], $GLOBALS['sqtwc_pos_settings'], $GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] );
 		Settings::reset_cache_for_tests();
 	}
 
@@ -47,5 +48,23 @@ final class GatewayAvailabilityTest extends TestCase {
 		self::assertTrue( ( new Gateway() )->is_available(), 'The POS switch is read once per request' );
 		Settings::reset_cache_for_tests();
 		self::assertFalse( ( new Gateway() )->is_available(), 'POS switch off' );
+	}
+
+	public function test_an_expired_connection_keeps_the_method_listed_to_explain_itself(): void {
+		$GLOBALS['sqtwc_options']['woocommerce_sqtwc_settings'] = array( 'environment' => 'production', 'location_id' => 'LOC1' );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ]        = array(
+			'access_token'       => '',
+			'refresh_token'      => '',
+			'environment'        => 'production',
+			'reconnect_required' => true,
+		);
+		Settings::reset_cache_for_tests();
+		$GLOBALS['sqtwc_pos_request'] = true;
+
+		// Hiding the method would leave the cashier with no clue why Square Terminal vanished.
+		self::assertTrue( ( new Gateway() )->is_available() );
+
+		unset( $GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ]['reconnect_required'] );
+		self::assertFalse( ( new Gateway() )->is_available() );
 	}
 }
