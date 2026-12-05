@@ -104,7 +104,17 @@ final class Settings {
 			( $connection['environment'] ?? '' ) === $environment
 			&& '' !== (string) ( $connection['access_token'] ?? '' )
 		) {
-			return (string) $connection['access_token'];
+			// Renewal never throws; a refusal blanks the token and falls through to the manual one.
+			( new SquareOAuth() )->renew_if_due();
+			$connection = SquareOAuth::connection();
+			if ( '' !== (string) ( $connection['access_token'] ?? '' ) ) {
+				return (string) $connection['access_token'];
+			}
+		}
+
+		// An expired connection must not fall back to a saved manual token (perhaps another account); only Disconnect hands over.
+		if ( SquareOAuth::reconnect_required( $environment ) ) {
+			return '';
 		}
 
 		if ( 'production' === $environment ) {

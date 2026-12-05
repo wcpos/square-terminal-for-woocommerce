@@ -667,7 +667,9 @@ class Gateway extends \WC_Payment_Gateway {
 	 * @return bool
 	 */
 	public function is_available() {
-		if ( '' === Settings::get_access_token() || '' === Settings::get_location_id() ) {
+		// An expired connection stays listed so payment_fields() can tell the cashier why it cannot charge.
+		$has_token = '' !== Settings::get_access_token() || SquareOAuth::reconnect_required( Settings::get_environment() );
+		if ( ! $has_token || '' === Settings::get_location_id() ) {
 			return false;
 		}
 		if ( function_exists( 'woocommerce_pos_request' ) && woocommerce_pos_request() ) {
@@ -719,6 +721,11 @@ class Gateway extends \WC_Payment_Gateway {
 	public function payment_fields(): void {
 		$order_id = self::current_pay_order_id();
 		if ( ! $order_id ) {
+			return;
+		}
+
+		if ( SquareOAuth::reconnect_required( Settings::get_environment() ) ) {
+			echo '<p class="sqtwc-payment__help">' . esc_html( SquareOAuth::expired_message() ) . '</p>';
 			return;
 		}
 
@@ -1263,11 +1270,13 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( ! empty( $connection['reconnect_required'] ) ) {
 			return sprintf(
 				'<p><strong>%1$s</strong></p><p class="description">%2$s</p>'
-				. '<p><a class="button button-primary" href="%3$s">%4$s</a></p>',
+				. '<p><a class="button button-primary" href="%3$s">%4$s</a> <a class="button" href="%5$s">%6$s</a></p>',
 				esc_html__( 'Reconnect to Square required', 'square-terminal-for-woocommerce' ),
 				esc_html__( 'The Square authorization could not be renewed, so it was ended rather than left in an unusable state. Terminal payments will not work until this site is reconnected.', 'square-terminal-for-woocommerce' ),
 				esc_url( self::connection_action_url( 'sqtwc_square_connect' ) ),
-				esc_html__( 'Reconnect to Square', 'square-terminal-for-woocommerce' )
+				esc_html__( 'Reconnect to Square', 'square-terminal-for-woocommerce' ),
+				esc_url( self::connection_action_url( 'sqtwc_square_disconnect' ) ),
+				esc_html__( 'Disconnect', 'square-terminal-for-woocommerce' )
 			);
 		}
 
@@ -1310,7 +1319,7 @@ class Gateway extends \WC_Payment_Gateway {
 	 *
 	 * @param string $action Admin-post action name.
 	 */
-	private static function connection_action_url( string $action ): string {
+	public static function connection_action_url( string $action ): string {
 		return add_query_arg(
 			array(
 				'action'   => $action,

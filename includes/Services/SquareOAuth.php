@@ -8,8 +8,10 @@
 namespace WCPOS\WooCommercePOS\SquareTerminal\Services;
 
 use RuntimeException;
+use Throwable;
 use WCPOS\WooCommercePOS\SquareTerminal\Logger;
 use WCPOS\WooCommercePOS\SquareTerminal\Settings;
+use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Exceptions\SquareApiException;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\OAuth\Requests\ObtainTokenRequest;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\SquareClient;
 
@@ -23,12 +25,16 @@ use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\SquareClient;
  *
  * PKCE refresh tokens are single-use and expire 90 days after issue. Rotation
  * is therefore the failure point to design around: the connection is refreshed
- * well ahead of expiry, and a rotation that cannot be completed is reported as
- * "reconnect required" rather than retried against a spent token.
+ * well ahead of expiry, under the connection lock, a transient failure keeps
+ * the working credentials for the next attempt, and only a rotation Square
+ * refuses or consumes is reported as "reconnect required".
  */
 final class SquareOAuth {
 	/** Option holding the current connection. */
 	public const OPTION = 'sqtwc_oauth_connection';
+
+	/** Daily WP-cron event that renews the access token as a backstop. */
+	public const RENEW_EVENT = 'sqtwc_oauth_renew';
 
 	/**
 	 * WCPOS Square application IDs.
@@ -54,6 +60,9 @@ final class SquareOAuth {
 
 	/** Refresh this many seconds before the access token expires. */
 	private const REFRESH_MARGIN = 604800;
+
+	/** After a failed renewal, requests wait 15 minutes before trying again, so an outage does not slow every till request. */
+	private const RENEW_BACKOFF_TRANSIENT = 'sqtwc_oauth_renew_backoff';
 
 	/**
 	 * Square SDK client factory.
@@ -133,6 +142,24 @@ final class SquareOAuth {
 		$connection = get_option( self::OPTION, array() );
 
 		return is_array( $connection ) ? $connection : array();
+	}
+
+	/**
+	 * Whether Square ended the connection for this environment and it awaits Reconnect or Disconnect.
+	 *
+	 * @param string $environment Square environment.
+	 */
+	public static function reconnect_required( string $environment ): bool {
+		$connection = self::connection();
+
+		return ! empty( $connection['reconnect_required'] ) && ( $connection['environment'] ?? '' ) === $environment;
+	}
+
+	/**
+	 * What the till says while the connection awaits Reconnect.
+	 */
+	public static function expired_message(): string {
+		return __( 'The Square connection has expired, so Terminal payments cannot be taken. Ask a store manager to reconnect Square.', 'square-terminal-for-woocommerce' );
 	}
 
 	/**
@@ -264,7 +291,8 @@ final class SquareOAuth {
 	/**
 	 * Rotate the access token using the stored single-use refresh token.
 	 *
-	 * @throws RuntimeException When there is nothing to refresh.
+	 * @throws RuntimeException When there is nothing to refresh, or Square returns no usable token.
+	 * @throws Throwable When the request fails; a definite refusal also ends the connection.
 	 */
 	public function refresh(): void {
 		$connection    = self::connection();
@@ -274,24 +302,114 @@ final class SquareOAuth {
 		}
 
 		$environment = (string) ( $connection['environment'] ?? 'production' );
-		$client      = $this->clients->create( '', $environment );
+		$client      = $this->clients->create( '', $environment, array( 'maxRetries' => 0 ) );
+
+		// The stored credentials stay untouched until Square answers: a timeout,
+		// a network failure or a 5xx/408/429 leaves the refresh token unspent.
+		try {
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Square SDK property name.
+			$response = $client->oAuth->obtainToken(
+				new ObtainTokenRequest(
+					array(
+						'clientId'     => self::client_id( $environment ),
+						'grantType'    => 'refresh_token',
+						'refreshToken' => $refresh_token,
+					)
+				)
+			);
+		} catch ( SquareApiException $exception ) {
+			$status = $exception->getStatusCode();
+			if ( $status >= 400 && $status < 500 && 408 !== $status && 429 !== $status ) {
+				$this->mark_reconnect_required( $status );
+			}
+			throw $exception;
+		}
+
+		try {
+			$this->store( $response, $environment );
+		} catch ( RuntimeException $exception ) {
+			// Square answered, so the single-use refresh token is spent.
+			$this->mark_reconnect_required( 200 );
+			throw $exception;
+		}
+	}
+
+	/**
+	 * Renew the access token when it is due, never throwing to the caller.
+	 *
+	 * Renewal runs under the connection lock and re-reads the option first: a
+	 * concurrent request may have spent the single-use refresh token already.
+	 */
+	public function renew_if_due(): void {
+		if ( ! self::needs_refresh() ) {
+			return;
+		}
+		if ( get_transient( self::RENEW_BACKOFF_TRANSIENT ) ) {
+			return;
+		}
+
+		try {
+			$transition = $this->connection_transition;
+			$transition(
+				function (): void {
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( self::OPTION, 'options' );
+						wp_cache_delete( 'alloptions', 'options' );
+					}
+					if ( self::needs_refresh() ) {
+						$this->refresh();
+					}
+				}
+			);
+		} catch ( Throwable $exception ) {
+			Logger::error( 'Square OAuth renewal failed', array( 'detail' => $exception->getMessage() ) );
+			set_transient( self::RENEW_BACKOFF_TRANSIENT, 1, 15 * MINUTE_IN_SECONDS );
+		}
+	}
+
+	/**
+	 * Hook the daily renewal backstop and schedule it once.
+	 */
+	public static function register_renewal(): void {
+		add_action( self::RENEW_EVENT, array( self::class, 'renew_scheduled' ) );
+		if ( ! wp_next_scheduled( self::RENEW_EVENT ) ) {
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', self::RENEW_EVENT );
+		}
+	}
+
+	/**
+	 * WP-cron callback: renew the access token when it is due.
+	 */
+	public static function renew_scheduled(): void {
+		( new self() )->renew_if_due();
+	}
+
+	/**
+	 * Remove the scheduled renewal on plugin deactivation.
+	 */
+	public static function unschedule(): void {
+		wp_clear_scheduled_hook( self::RENEW_EVENT );
+	}
+
+	/**
+	 * End the connection after Square refused, or consumed, the refresh token.
+	 *
+	 * @param int $status HTTP status of Square's answer.
+	 */
+	private function mark_reconnect_required( int $status ): void {
+		$connection                       = self::connection();
 		$connection['access_token']       = '';
 		$connection['refresh_token']      = '';
 		$connection['reconnect_required'] = true;
 		update_option( self::OPTION, $connection );
 
-		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Square SDK property name.
-		$response = $client->oAuth->obtainToken(
-			new ObtainTokenRequest(
-				array(
-					'clientId'     => self::client_id( $environment ),
-					'grantType'    => 'refresh_token',
-					'refreshToken' => $refresh_token,
-				)
+		Logger::warning(
+			'Square refused to renew the OAuth connection; reconnect required',
+			array(
+				'status'      => $status,
+				'environment' => (string) ( $connection['environment'] ?? 'production' ),
 			)
 		);
-
-		$this->store( $response, $environment );
 	}
 
 	/**
