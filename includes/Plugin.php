@@ -85,6 +85,7 @@ final class Plugin {
 		add_action( 'woocommerce_order_status_changed', array( $this, 'clear_pos_hold_on_manual_pending' ), 10, 4 );
 		add_action( 'rest_api_init', array( $this, 'register_rest_routes' ) );
 		$this->create_payment_sweeper()->register();
+		SquareOAuth::register_renewal();
 	}
 
 	/**
