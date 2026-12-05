@@ -212,7 +212,7 @@ class Gateway extends \WC_Payment_Gateway {
 		// The order-pay page, and the POS's own checkout route (a POS request that WooCommerce
 		// counts as checkout, not always is_checkout_pay_page()); never the shop's checkout.
 		$should = ( function_exists( 'is_checkout_pay_page' ) && is_checkout_pay_page() )
-			|| ( function_exists( 'woocommerce_pos_request' ) && woocommerce_pos_request() && function_exists( 'is_checkout' ) && is_checkout() );
+			|| ( function_exists( 'wcpos_request' ) && wcpos_request() && function_exists( 'is_checkout' ) && is_checkout() );
 
 		/**
 		 * Filter whether the Square Terminal cashier assets should load.
@@ -672,7 +672,7 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( ! $has_token || '' === Settings::get_location_id() ) {
 			return false;
 		}
-		if ( function_exists( 'woocommerce_pos_request' ) && woocommerce_pos_request() ) {
+		if ( function_exists( 'wcpos_request' ) && wcpos_request() ) {
 			return true;
 		}
 
