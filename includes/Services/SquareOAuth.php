@@ -181,10 +181,11 @@ final class SquareOAuth {
 	 *
 	 * @param string $return_url Admin URL Square's response is forwarded back to.
 	 * @param string $environment Square environment to authorize.
+	 * @param string $collection_method Device chosen on screen, saved once connected.
 	 * @return string Square authorization URL.
 	 * @throws RuntimeException When the endpoint cannot supply an authorization URL.
 	 */
-	public function begin( string $return_url, string $environment ): string {
+	public function begin( string $return_url, string $environment, string $collection_method = '' ): string {
 		$verifier  = self::create_verifier();
 		$challenge = self::challenge_for( $verifier );
 
@@ -221,10 +222,11 @@ final class SquareOAuth {
 		set_transient(
 			self::PENDING_TRANSIENT . '_' . hash( 'sha256', $state ),
 			array(
-				'verifier'    => $verifier,
-				'state'       => $state,
-				'environment' => $environment,
-				'generation'  => self::current_generation(),
+				'verifier'          => $verifier,
+				'state'             => $state,
+				'environment'       => $environment,
+				'collection_method' => $collection_method,
+				'generation'        => self::current_generation(),
 			),
 			self::PENDING_TTL
 		);
@@ -237,9 +239,10 @@ final class SquareOAuth {
 	 *
 	 * @param string $code  Authorization code from Square.
 	 * @param string $state State echoed back by Square.
+	 * @return array{environment:string,collection_method:string} Choices carried by the attempt.
 	 * @throws RuntimeException When the attempt cannot be completed.
 	 */
-	public function complete( string $code, string $state ): void {
+	public function complete( string $code, string $state ): array {
 		$pending = get_transient( self::PENDING_TRANSIENT . '_' . hash( 'sha256', $state ) );
 		if ( ! is_array( $pending ) || '' === (string) ( $pending['verifier'] ?? '' ) ) {
 			throw new RuntimeException( 'This connection attempt expired. Start again.' );
@@ -277,6 +280,11 @@ final class SquareOAuth {
 				}
 				$this->store( $response, $environment );
 			}
+		);
+
+		return array(
+			'environment'       => $environment,
+			'collection_method' => (string) ( $pending['collection_method'] ?? '' ),
 		);
 	}
 
