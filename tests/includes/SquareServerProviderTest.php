@@ -916,12 +916,46 @@ final class SquareServerProviderTest extends TestCase {
 	public function test_an_expired_connection_lists_no_readers_and_says_so(): void {
 		// Sandbox's fixed test devices need no token, but a checkout on them would fail.
 		$this->expire( 'sandbox' );
-		$this->assert_expired( $this->adapter()->list_readers(), 409 );
+		$this->assert_expired( $this->adapter()->list_readers(), 422 );
 	}
 
 	public function test_an_expired_connection_starts_no_checkout(): void {
 		$this->expire( 'sandbox' );
-		$this->assert_expired( $this->adapter()->create_reader_action( $this->row(), 'DEV1' ), 409 );
+		$this->assert_expired( $this->adapter()->create_reader_action( $this->row(), 'DEV1' ), 422 );
+	}
+
+	public function test_a_send_that_meets_a_revoked_grant_is_refused_before_square(): void {
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'  => 'oauth-sb',
+			'refresh_token' => 'r1',
+			'environment'   => 'sandbox',
+			'expires_at'    => time() + DAY_IN_SECONDS,
+		);
+		Settings::reset_cache_for_tests();
+		$this->square->queue[] = self::json( 401, array( 'errors' => array( array( 'category' => 'AUTHENTICATION_ERROR', 'code' => 'ACCESS_TOKEN_REVOKED' ) ) ) );
+		$result = $this->adapter()->create_reader_action( $this->row(), 'DEV1' );
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( 'sqtwc_reconnect_required', $result->get_error_code() );
+		$this->assertSame( 422, $result->get_error_data()['status'] );
+		$this->assertArrayNotHasKey( 'indeterminate', $result->get_error_data() );
+		$this->assertCount( 1, $this->square->requests );
+		$this->assertStringEndsWith( '/oauth2/token', $this->square->requests[0]->getUri()->getPath() );
+	}
+
+	public function test_a_send_that_meets_a_kept_refusal_goes_out_with_the_kept_token(): void {
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'  => 'oauth-sb',
+			'refresh_token' => 'r1',
+			'environment'   => 'sandbox',
+			'expires_at'    => time() + DAY_IN_SECONDS,
+		);
+		Settings::reset_cache_for_tests();
+		$this->square->queue[] = self::json( 401, array( 'errors' => array( array( 'category' => 'AUTHENTICATION_ERROR', 'code' => 'UNAUTHORIZED' ) ) ) );
+		$this->square->queue[] = self::checkout( 'IN_PROGRESS' );
+		$result = $this->adapter()->create_reader_action( $this->row(), 'DEV1' );
+		$this->assertNotInstanceOf( \WP_Error::class, $result );
+		$this->assertCount( 2, $this->square->requests );
+		$this->assertSame( 'Bearer oauth-sb', $this->square->requests[1]->getHeaderLine( 'Authorization' ) );
 	}
 
 	public function test_an_expired_connection_keeps_a_live_checkout_pending(): void {
@@ -939,7 +973,7 @@ final class SquareServerProviderTest extends TestCase {
 	public function test_an_expired_connection_sends_no_refund(): void {
 		$refund = $this->refund_record();
 		$this->expire( 'sandbox' );
-		$this->assert_expired( $this->adapter()->refund( $this->row(), 501, '5.00' ), 409 );
+		$this->assert_expired( $this->adapter()->refund( $this->row(), 501, '5.00' ), 422 );
 		$this->assertEmpty( $refund->get_meta( Refund_Reask::META_ATTEMPT ), 'No key is saved for a POST that was never sent' );
 		$this->assertSame( array(), $GLOBALS['sqtwc_single_events'] );
 	}

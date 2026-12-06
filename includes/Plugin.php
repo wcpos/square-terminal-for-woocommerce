@@ -397,6 +397,24 @@ final class Plugin {
 				esc_html__( 'Disconnect', 'square-terminal-for-woocommerce' )
 			);
 		}
+		$refusal = current_user_can( 'manage_woocommerce' ) ? SquareOAuth::renewal_refused() : array();
+		if ( $refusal ) {
+			$expires_at = (int) ( SquareOAuth::connection()['expires_at'] ?? 0 );
+			printf(
+				'<div class="notice notice-warning"><p>%1$s <a href="%2$s">%3$s</a></p></div>',
+				esc_html(
+					sprintf(
+						/* translators: 1: HTTP status, 2: Square error code, 3: Access token expiry date in UTC. */
+						__( 'Square refused to renew the connection (HTTP %1$d, %2$s). Terminal payments keep working until the current access token expires on %3$s. Reconnect before then.', 'square-terminal-for-woocommerce' ),
+						$refusal['status'],
+						'' !== $refusal['code'] ? $refusal['code'] : __( 'no error code', 'square-terminal-for-woocommerce' ),
+						0 !== $expires_at ? gmdate( 'Y-m-d H:i', $expires_at ) . ' UTC' : __( 'an unknown date', 'square-terminal-for-woocommerce' )
+					)
+				),
+				esc_url( Gateway::connection_action_url( 'sqtwc_square_connect' ) ),
+				esc_html__( 'Reconnect', 'square-terminal-for-woocommerce' )
+			);
+		}
 		$readers = current_user_can( 'manage_woocommerce' ) ? ReaderRefusalNotice::all() : array();
 		if ( $readers ) {
 			$names = array();

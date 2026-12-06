@@ -100,8 +100,8 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 	 * {@inheritDoc}
 	 */
 	public function list_readers() {
-		if ( SquareOAuth::reconnect_required( Settings::get_environment() ) ) {
-			return self::expired( 409 ); // Sandbox too: its test devices need no token, but a checkout on them would fail.
+		if ( self::connection_ended( Settings::get_environment() ) ) {
+			return self::expired( 422 ); // Sandbox too: its test devices need no token, but a checkout on them would fail.
 		}
 		if ( 'sandbox' === Settings::get_environment() ) {
 			// Square's sandbox has no paired devices; it takes these test device ids instead.
@@ -181,8 +181,8 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 		$options     = $snapshot[ $row['id'] ];
 		$environment = (string) ( $options['environment'] ?? Settings::get_environment() );
 		unset( $options['environment'] ); // Not Square's: the replayed body stays byte-identical.
-		if ( SquareOAuth::reconnect_required( $environment ) ) {
-			return self::expired( 409 );
+		if ( self::connection_ended( $environment ) ) {
+			return self::expired( 422 );
 		}
 		try {
 			$checkout = $this->terminal( $environment )->create_checkout(
@@ -244,7 +244,7 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 	 */
 	public function fetch( string $ref ) {
 		list( $environment, $checkout_id ) = self::parse_ref( $ref );
-		if ( SquareOAuth::reconnect_required( $environment ) ) {
+		if ( self::connection_ended( $environment ) ) {
 			return self::expired( 502, true ); // Nothing observed: the leg stays pending until Reconnect.
 		}
 		try {
@@ -283,7 +283,7 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 	 */
 	public function cancel( string $ref ) {
 		list( $environment, $checkout_id ) = self::parse_ref( $ref );
-		if ( SquareOAuth::reconnect_required( $environment ) ) {
+		if ( self::connection_ended( $environment ) ) {
 			return self::expired( 502 );
 		}
 		try {
@@ -322,8 +322,8 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 		}
 		$action = (string) ( $row['provider_refs']['action'] ?? '' );
 		list( $environment ) = '' !== $action ? self::parse_ref( $action ) : array( Settings::get_environment(), '' );
-		if ( SquareOAuth::reconnect_required( $environment ) ) {
-			return self::expired( 409 ); // No POST was sent, so no money moved.
+		if ( self::connection_ended( $environment ) ) {
+			return self::expired( 422 ); // No POST was sent, so no money moved.
 		}
 		try {
 			// Square refunds a payment, not a checkout: the transaction id Free kept (a historical
@@ -701,6 +701,18 @@ class Square_Server_Provider extends Abstract_Provider_Adapter {
 		$created = isset( $checkout['created_at'] ) ? strtotime( (string) $checkout['created_at'] ) : false;
 
 		return gmdate( 'c', ( false === $created ? time() : $created ) + self::DEADLINE_SECONDS );
+	}
+
+	/**
+	 * Whether this environment needs reconnection before a Terminal request.
+	 *
+	 * @param string $environment Square environment.
+	 */
+	private static function connection_ended( string $environment ): bool {
+		// The token fetch runs any renewal that is due, and a refused renewal may end the connection.
+		Settings::get_access_token_for( $environment );
+
+		return SquareOAuth::reconnect_required( $environment );
 	}
 
 	/**

@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\SquareTerminal\Services;
 use RuntimeException;
 use Throwable;
 use WCPOS\WooCommercePOS\SquareTerminal\Logger;
+use WCPOS\WooCommercePOS\SquareTerminal\Server\Square_Server_Provider;
 use WCPOS\WooCommercePOS\SquareTerminal\Settings;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\Exceptions\SquareApiException;
 use WCPOS\WooCommercePOS\SquareTerminal\Vendor\Square\OAuth\Requests\ObtainTokenRequest;
@@ -35,6 +36,9 @@ final class SquareOAuth {
 
 	/** Daily WP-cron event that renews the access token as a backstop. */
 	public const RENEW_EVENT = 'sqtwc_oauth_renew';
+
+	/** Square's codes that mean the grant itself is gone (SDK ErrorCode enum; ObtainToken's own errors are not documented). */
+	public const GRANT_ENDED_CODES = array( 'ACCESS_TOKEN_EXPIRED', 'ACCESS_TOKEN_REVOKED' );
 
 	/**
 	 * WCPOS Square application IDs.
@@ -153,6 +157,13 @@ final class SquareOAuth {
 		$connection = self::connection();
 
 		return ! empty( $connection['reconnect_required'] ) && ( $connection['environment'] ?? '' ) === $environment;
+	}
+
+	/** Return the last refusal while the current token is kept. */
+	public static function renewal_refused(): array {
+		$connection = self::connection();
+
+		return empty( $connection['reconnect_required'] ) && is_array( $connection['renewal_refused'] ?? null ) ? $connection['renewal_refused'] : array();
 	}
 
 	/**
@@ -292,7 +303,7 @@ final class SquareOAuth {
 	 * Rotate the access token using the stored single-use refresh token.
 	 *
 	 * @throws RuntimeException When there is nothing to refresh, or Square returns no usable token.
-	 * @throws Throwable When the request fails; a definite refusal also ends the connection.
+	 * @throws Throwable When the request fails.
 	 */
 	public function refresh(): void {
 		$connection    = self::connection();
@@ -320,7 +331,13 @@ final class SquareOAuth {
 		} catch ( SquareApiException $exception ) {
 			$status = $exception->getStatusCode();
 			if ( $status >= 400 && $status < 500 && 408 !== $status && 429 !== $status ) {
-				$this->mark_reconnect_required( $status );
+				$code       = Square_Server_Provider::error_code( $exception );
+				$expires_at = (int) ( $connection['expires_at'] ?? 0 );
+				if ( in_array( $code, self::GRANT_ENDED_CODES, true ) || ( 0 !== $expires_at && $expires_at <= time() ) ) {
+					$this->mark_reconnect_required( $status, $code );
+				} else {
+					$this->keep_after_refusal( $status, $code );
+				}
 			}
 			throw $exception;
 		}
@@ -392,11 +409,36 @@ final class SquareOAuth {
 	}
 
 	/**
+	 * Record the refusal without discarding the current credentials.
+	 *
+	 * @param int    $status HTTP status of Square's answer.
+	 * @param string $code   Square error code.
+	 */
+	private function keep_after_refusal( int $status, string $code ): void {
+		$connection                    = self::connection();
+		$connection['renewal_refused'] = array(
+			'status' => $status,
+			'code'   => $code,
+		);
+		update_option( self::OPTION, $connection );
+
+		Logger::warning(
+			'Square refused to renew the OAuth connection; the current token is kept',
+			array(
+				'status'      => $status,
+				'error_code'  => $code,
+				'environment' => (string) ( $connection['environment'] ?? 'production' ),
+			)
+		);
+	}
+
+	/**
 	 * End the connection after Square refused, or consumed, the refresh token.
 	 *
-	 * @param int $status HTTP status of Square's answer.
+	 * @param int    $status HTTP status of Square's answer.
+	 * @param string $code   Square error code.
 	 */
-	private function mark_reconnect_required( int $status ): void {
+	private function mark_reconnect_required( int $status, string $code = '' ): void {
 		$connection                       = self::connection();
 		$connection['access_token']       = '';
 		$connection['refresh_token']      = '';
@@ -407,6 +449,7 @@ final class SquareOAuth {
 			'Square refused to renew the OAuth connection; reconnect required',
 			array(
 				'status'      => $status,
+				'error_code'  => $code,
 				'environment' => (string) ( $connection['environment'] ?? 'production' ),
 			)
 		);
