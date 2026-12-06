@@ -9,6 +9,7 @@ use WCPOS\WooCommercePOS\SquareTerminal\Plugin;
 use WCPOS\WooCommercePOS\SquareTerminal\ReaderRefusalNotice;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareClientFactory;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareDeviceAdapter;
+use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareOAuth;
 use WCPOS\WooCommercePOS\SquareTerminal\Settings;
 
 final class OrderStatusCancelHandler {
@@ -117,6 +118,23 @@ final class PluginTest extends TestCase {
 		$GLOBALS['sqtwc_caps_checked']     = array();
 		$_POST                             = array();
 		Settings::reset_cache_for_tests();
+	}
+
+	public function test_a_kept_refusal_shows_the_reason_and_reconnect(): void {
+		$expires_at = time() + ( 3 * DAY_IN_SECONDS );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'renewal_refused' => array( 'status' => 401, 'code' => 'UNAUTHORIZED' ),
+			'expires_at'      => $expires_at,
+		);
+		ob_start();
+		( new Plugin() )->render_square_notice();
+		$output = ob_get_clean();
+		self::assertStringContainsString( 'HTTP 401', $output );
+		self::assertStringContainsString( 'UNAUTHORIZED', $output );
+		self::assertStringContainsString( gmdate( 'Y-m-d H:i', $expires_at ) . ' UTC', $output );
+		self::assertStringContainsString( 'action=sqtwc_square_connect', $output );
+		self::assertStringContainsString( 'Reconnect', $output );
+		self::assertStringNotContainsString( 'has expired', $output );
 	}
 
 	public function test_reader_refusal_notice_names_the_reader_and_links_to_pairing(): void {

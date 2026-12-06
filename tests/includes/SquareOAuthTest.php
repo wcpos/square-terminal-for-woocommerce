@@ -3,6 +3,7 @@ namespace WCPOS\WooCommercePOS\SquareTerminal\Tests\Includes;
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use WCPOS\WooCommercePOS\SquareTerminal\Services\SquareClientFactory;
@@ -339,14 +340,16 @@ final class SquareOAuthTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_a_refusal_from_square_requires_reconnection_and_logs_a_warning(): void {
+	#[TestWith( array( 'ACCESS_TOKEN_EXPIRED' ) )]
+	#[TestWith( array( 'ACCESS_TOKEN_REVOKED' ) )]
+	public function test_a_refusal_from_square_requires_reconnection_and_logs_a_warning( string $code ): void {
 		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
 		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
 			'access_token'  => 'old-access',
 			'refresh_token' => 'single-use-refresh',
 			'environment'   => 'production',
 		);
-		OAuthTestClientFactory::$exception = new SquareApiException( 'API request failed', 401, '' );
+		OAuthTestClientFactory::$exception = new SquareApiException( 'API request failed', 401, array( 'errors' => array( array( 'category' => 'AUTHENTICATION_ERROR', 'code' => $code ) ) ) );
 		try {
 			( new SquareOAuth() )->refresh();
 			self::fail( 'Expected Square to refuse the refresh.' );
@@ -361,9 +364,101 @@ final class SquareOAuthTest extends TestCase {
 		$warnings = array_values( array_filter( $GLOBALS['sqtwc_logs'], static fn( $entry ) => 'warning' === $entry[0] ) );
 		self::assertCount( 1, $warnings );
 		self::assertSame( 401, $warnings[0][2]['status'] );
+		self::assertSame( $code, $warnings[0][2]['error_code'] );
 		self::assertSame( 'production', $warnings[0][2]['environment'] );
 		self::assertStringNotContainsString( 'single-use-refresh', wp_json_encode( $GLOBALS['sqtwc_logs'] ) );
 		self::assertStringNotContainsString( 'old-access', wp_json_encode( $GLOBALS['sqtwc_logs'] ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[TestWith( array( 400, 'BAD_REQUEST' ) )]
+	#[TestWith( array( 401, 'UNAUTHORIZED' ) )]
+	#[TestWith( array( 403, 'FORBIDDEN' ) )]
+	#[TestWith( array( 401, 'Unknown' ) )]
+	public function test_any_other_refusal_keeps_a_working_token( int $status, string $code ): void {
+		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
+		$expires_at = time() + ( 3 * DAY_IN_SECONDS );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'  => 'old-access',
+			'refresh_token' => 'single-use-refresh',
+			'environment'   => 'production',
+			'expires_at'    => $expires_at,
+		);
+		$body = 'Unknown' === $code ? '' : array( 'errors' => array( array( 'category' => 'API_ERROR', 'code' => $code ) ) );
+		OAuthTestClientFactory::$exception = new SquareApiException( 'API request failed', $status, $body );
+		try {
+			( new SquareOAuth() )->refresh();
+			self::fail( 'Expected Square to refuse the refresh.' );
+		} catch ( SquareApiException $exception ) {
+			self::assertSame( OAuthTestClientFactory::$exception, $exception );
+		}
+		$connection = SquareOAuth::connection();
+		$reason     = array( 'status' => $status, 'code' => $code );
+		self::assertSame( 'old-access', $connection['access_token'] );
+		self::assertSame( 'single-use-refresh', $connection['refresh_token'] );
+		self::assertSame( $expires_at, $connection['expires_at'] );
+		self::assertArrayNotHasKey( 'reconnect_required', $connection );
+		self::assertSame( $reason, $connection['renewal_refused'] );
+		self::assertSame( $reason, SquareOAuth::renewal_refused() );
+		$warnings = array_values( array_filter( $GLOBALS['sqtwc_logs'], static fn( $entry ) => 'warning' === $entry[0] ) );
+		self::assertCount( 1, $warnings );
+		self::assertSame( $status, $warnings[0][2]['status'] );
+		self::assertSame( $code, $warnings[0][2]['error_code'] );
+		self::assertSame( 'production', $warnings[0][2]['environment'] );
+		self::assertStringNotContainsString( 'old-access', wp_json_encode( $GLOBALS['sqtwc_logs'] ) );
+		self::assertStringNotContainsString( 'single-use-refresh', wp_json_encode( $GLOBALS['sqtwc_logs'] ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_a_refusal_after_the_access_token_expired_requires_reconnection(): void {
+		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'  => 'old-access',
+			'refresh_token' => 'single-use-refresh',
+			'environment'   => 'production',
+			'expires_at'    => time() - 60,
+		);
+		OAuthTestClientFactory::$exception = new SquareApiException( 'API request failed', 401, '{"errors":[{"category":"AUTHENTICATION_ERROR","code":"UNAUTHORIZED"}]}' );
+		( new SquareOAuth() )->renew_if_due();
+		$connection = SquareOAuth::connection();
+		self::assertSame( '', $connection['access_token'] );
+		self::assertSame( '', $connection['refresh_token'] );
+		self::assertTrue( $connection['reconnect_required'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_a_kept_refusal_backs_off_and_the_token_is_still_served(): void {
+		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'  => 'old-access',
+			'refresh_token' => 'single-use-refresh',
+			'environment'   => 'production',
+			'expires_at'    => time() + ( 3 * DAY_IN_SECONDS ),
+		);
+		OAuthTestClientFactory::$exception = new SquareApiException( 'API request failed', 401, '{"errors":[{"category":"AUTHENTICATION_ERROR","code":"UNAUTHORIZED"}]}' );
+		Settings::reset_cache_for_tests();
+		self::assertSame( 'old-access', Settings::get_access_token_for( 'production' ) );
+		self::assertSame( 'old-access', Settings::get_access_token_for( 'production' ) );
+		self::assertCount( 1, OAuthTestClientFactory::$requests );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_a_successful_renewal_clears_the_refusal_reason(): void {
+		class_alias( OAuthTestClientFactory::class, SquareClientFactory::class );
+		$GLOBALS['sqtwc_options'][ SquareOAuth::OPTION ] = array(
+			'access_token'    => 'old-access',
+			'refresh_token'   => 'single-use-refresh',
+			'environment'     => 'production',
+			'renewal_refused' => array( 'status' => 401, 'code' => 'UNAUTHORIZED' ),
+		);
+		OAuthTestClientFactory::$response = $this->tokenResponse();
+		( new SquareOAuth() )->refresh();
+		self::assertSame( array(), SquareOAuth::renewal_refused() );
+		self::assertArrayNotHasKey( 'renewal_refused', SquareOAuth::connection() );
 	}
 
 	#[RunInSeparateProcess]
@@ -489,7 +584,7 @@ final class SquareOAuthTest extends TestCase {
 			'refresh_token' => 'single-use-refresh',
 			'environment'   => 'production',
 		);
-		OAuthTestClientFactory::$exception = new SquareApiException( 'API request failed', 401, '' );
+		OAuthTestClientFactory::$exception = new SquareApiException( 'API request failed', 401, '{"errors":[{"category":"AUTHENTICATION_ERROR","code":"ACCESS_TOKEN_REVOKED"}]}' );
 		$oauth = new SquareOAuth();
 		$oauth->renew_if_due();
 		$oauth->renew_if_due();
