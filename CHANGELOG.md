@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file. Release notes for each version live in `docs/releases/`.
 
+## [1.0.4] - 2026-12-06
+
+An urgent fix release for 1.0.3, for WCPOS 2.0. A connection Square refused to renew no longer stops Terminal payments while its access token still works.
+
+### Fixed
+
+- In 1.0.3, any refusal from Square to renew the connection ended it at once and threw away an access token that still had up to seven days to run, so every Terminal payment failed from that moment. The connection now ends only when Square says the grant itself has expired or been revoked (`ACCESS_TOKEN_EXPIRED`, `ACCESS_TOKEN_REVOKED`), or when the stored access token has already expired. Any other refusal keeps the working token, logs the HTTP status and Square's error code, and tries again 15 minutes later.
+- The payment on which a renewal was refused went to Square with an empty token and failed with a generic error. The renewal now runs before the connection is checked, so the till gets the reconnect message instead.
+
+### Added
+
+- When Square refuses a renewal but the token still works, users who can manage WooCommerce see a notice in WP Admin: "Square refused to renew the connection (HTTP …, …). Terminal payments keep working until the current access token expires on …. Reconnect before then.", with a Reconnect link. It goes away after the next successful renewal or a reconnect.
+
+### Changed
+
+- When the connection has ended, the reader list, a new checkout and a refund now answer HTTP 422 instead of 409, so WCPOS ends that payment attempt and shows the cashier "The Square connection has expired, so Terminal payments cannot be taken. Ask a store manager to reconnect Square." A checkout already on a Terminal still stays pending, not failed.
+
 ## [1.0.3] - 2026-12-05
 
 A fix release for 1.0.2, for WCPOS 2.0. It keeps a Square connection working by renewing it, says plainly when it has expired, and stops a failed Connect from changing the store's settings.
