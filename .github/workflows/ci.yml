@@ -28,12 +28,12 @@ jobs:
         php: ['8.1', '8.2', '8.3']
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@7c071dfe9dc99bdf297fa79cb49ea005b9fcadbc
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
         with:
           php-version: ${{ matrix.php }}
           coverage: none
@@ -46,7 +46,7 @@ jobs:
         run: composer test
 
       - name: Set up Node
-        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
@@ -58,12 +58,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@7c071dfe9dc99bdf297fa79cb49ea005b9fcadbc
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
         with:
           php-version: '8.1'
           coverage: none
@@ -82,7 +82,7 @@ jobs:
     # (the SDK and Guzzle are runtime requirements) and the suite runs on Pro's PHPUnit. A Dependabot
     # run gets no Actions secrets, so it cannot run there.
     if: github.actor != 'dependabot[bot]'
-    uses: wcpos/.github/.github/workflows/extension-conformance.yml@640d5496628fbc88f8f5711ba0ed7fb2793f7179 # v1.0.0
+    uses: wcpos/.github/.github/workflows/extension-conformance.yml@028a816269129a435446adb7b7f0a58e4d944cf0 # v1.0.1
     with:
       php-versions: '["8.1", "8.3"]'
       phpunit-binary: ../woocommerce-pos-pro/vendor/bin/phpunit
